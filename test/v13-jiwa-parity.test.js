@@ -20,6 +20,7 @@ class MockWs extends EventEmitter {
 
 test("GeminiLive setup includes 450ms VAD, compression, resumption, and screen feedback", async () => {
   const setup = buildSetupMessage({ model: "gemini-live-1", resumeHandle: "hdl_123" });
+  assert.equal(setup.setup.realtimeInputConfig.activityHandling, "START_OF_ACTIVITY_INTERRUPTS");
   assert.equal(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 450);
   assert.deepEqual(setup.setup.contextWindowCompression, { slidingWindow: {} });
   assert.deepEqual(setup.setup.sessionResumption, { handle: "hdl_123" });
@@ -116,4 +117,15 @@ test("ReminderScheduler, Hindi Wikipedia detection, and v1.3 local commands", as
   assert.equal(parseLocalCommand("awaaz band karo").tool, "set_voice_reply");
   assert.equal(parseLocalCommand("chup ho jao").args.enabled, false);
   assert.equal(parseLocalCommand("unmute").args.enabled, true);
+});
+
+test("Voice mic lifecycle regression: startLiveSession never emits session:false and HUD auto-starts mic", () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, "..", "src", "main", "main.js"), "utf8");
+  const hudSrc = fs.readFileSync(path.join(__dirname, "..", "src", "renderer", "hud.js"), "utf8");
+
+  assert.match(mainSrc, /stopLiveSession\(!useResumeHandle,\s*false\)/);
+  assert.match(mainSrc, /function stopLiveSession\(clearResume = true,\s*emitInactive = true\)/);
+  assert.match(mainSrc, /ipcMain\.on\("debug:log"/);
+  assert.match(hudSrc, /if \(isLive\) \{[\s\S]{0,260}if \(!micStream && !startingMic\) \{[\s\S]{0,80}startMic\(\)/);
+  assert.match(hudSrc, /scheduleMicWatchdog\(\)/);
 });

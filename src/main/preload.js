@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("skydesk", {
   getSettings: () => ipcRenderer.invoke("settings:get"),
   saveSettings: (patch) => ipcRenderer.invoke("settings:save", patch),
   testGeminiKey: (apiKey, model) => ipcRenderer.invoke("settings:testKey", { apiKey, model }),
+  logDebug: (msg) => ipcRenderer.send("debug:log", String(msg || "")),
 
   // Events from main process
   onEvent: (callback) => {

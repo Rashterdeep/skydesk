@@ -29,6 +29,7 @@ function buildSetupMessage({
     outputAudioTranscription: {},
     // Fast turn-taking & long-session stability (modeled on Jiwa's Gemini Live wire setup).
     realtimeInputConfig: {
+      activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
       automaticActivityDetection: {
         silenceDurationMs: Math.max(250, Math.min(2000, Number(silenceDurationMs) || 450)),
       },

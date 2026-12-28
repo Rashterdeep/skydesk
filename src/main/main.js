@@ -185,7 +185,7 @@ const toolDispatcher = () =>
     onSettingsUpdated: (updated) => emitToHud({ type: "settingsUpdated", settings: updated }),
   });
 
-function stopLiveSession(clearResume = true) {
+function stopLiveSession(clearResume = true, emitInactive = true) {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -196,8 +196,10 @@ function stopLiveSession(clearResume = true) {
     liveClient.disconnect();
     liveClient = null;
   }
-  emitToHud({ type: "session", active: false });
-  emitToHud({ type: "state", state: "idle" });
+  if (emitInactive) {
+    emitToHud({ type: "session", active: false });
+    emitToHud({ type: "state", state: "idle" });
+  }
 }
 
 function debugLog(line) {
@@ -221,7 +223,8 @@ function startLiveSession(useResumeHandle = false) {
     return { ok: false, error: "missing_key" };
   }
 
-  stopLiveSession(!useResumeHandle);
+  // Keep mic alive during startup/restart: do NOT emit session:false here.
+  stopLiveSession(!useResumeHandle, false);
   const s = settingsStore.data;
   const memSummary = memoryStore ? memoryStore.formatForPrompt() : "";
   debugLog(`startLiveSession: model=${s.geminiModel} voice=${s.voiceName} resume=${useResumeHandle}`);
@@ -437,13 +440,29 @@ function registerToggleShortcut() {
 }
 
 function wireIpc() {
-  ipcMain.handle("live:start", () => startLiveSession());
+  let audioChunksReceived = 0;
+  let audioChunksSent = 0;
+  ipcMain.handle("live:start", () => {
+    audioChunksReceived = 0;
+    audioChunksSent = 0;
+    return startLiveSession();
+  });
   ipcMain.handle("live:stop", () => {
     stopLiveSession();
     return { ok: true };
   });
+  ipcMain.on("debug:log", (_evt, msg) => {
+    debugLog(`[HUD] ${String(msg || "").slice(0, 300)}`);
+  });
   ipcMain.on("live:audio", (_evt, base64Pcm16k) => {
-    liveClient?.sendAudioChunk(base64Pcm16k);
+    audioChunksReceived++;
+    const sent = liveClient ? liveClient.sendAudioChunk(base64Pcm16k) : false;
+    if (sent) audioChunksSent++;
+    if (audioChunksReceived === 1 || audioChunksSent === 1 || audioChunksReceived % 50 === 0) {
+      debugLog(
+        `live:audio recv=${audioChunksReceived} sent=${audioChunksSent} bytes=${Math.floor((base64Pcm16k?.length || 0) * 0.75)} liveReady=${Boolean(liveClient?.ready)}`
+      );
+    }
   });
   ipcMain.on("live:video", (_evt, base64Jpeg) => {
     liveClient?.sendVideoFrame(base64Jpeg);
@@ -609,10 +628,10 @@ if (!gotLock) {
 
     const ses = require("electron").session.defaultSession;
     ses.setPermissionCheckHandler((_wc, permission) => {
-      return permission === "media" || permission === "display-capture";
+      return permission === "media" || permission === "audioCapture" || permission === "display-capture";
     });
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(permission === "media" || permission === "display-capture");
+      callback(permission === "media" || permission === "audioCapture" || permission === "display-capture");
     });
 
     wireIpc();

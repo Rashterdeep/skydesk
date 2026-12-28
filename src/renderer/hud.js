@@ -97,6 +97,36 @@ function arrayBufferToBase64(buf) {
 
 let micGain = null;
 let micChunkCount = 0;
+let startingMic = null;
+let micWatchdog = null;
+
+function logDebug(msg) {
+  try {
+    if (api && typeof api.logDebug === "function") api.logDebug(msg);
+  } catch {
+    // Ignore.
+  }
+}
+
+function clearMicWatchdog() {
+  if (micWatchdog) {
+    clearTimeout(micWatchdog);
+    micWatchdog = null;
+  }
+}
+
+function scheduleMicWatchdog() {
+  clearMicWatchdog();
+  micWatchdog = setTimeout(() => {
+    if (isLive && micChunkCount === 0) {
+      logDebug("watchdog: 0 mic chunks after 3s of live session");
+      addMessage(
+        "error",
+        "Mic audio not detected — check Windows Microphone privacy permissions or run Settings → Test Microphone."
+      );
+    }
+  }, 3000);
+}
 
 function handlePcmChunk(pcmBuffer, rms) {
   const now = performance.now();
@@ -109,69 +139,109 @@ function handlePcmChunk(pcmBuffer, rms) {
   }
   if (isLive) {
     micChunkCount++;
+    if (micChunkCount === 1) {
+      clearMicWatchdog();
+      logDebug(`first mic chunk sent rms=${rms.toFixed(4)} bytes=${pcmBuffer.byteLength}`);
+    }
     api.sendAudio(arrayBufferToBase64(pcmBuffer));
+  }
+}
+
+async function openMicStream() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+  } catch (err) {
+    logDebug(`constrained getUserMedia failed (${err.message}), retrying plain audio:true`);
+    return navigator.mediaDevices.getUserMedia({ audio: true });
   }
 }
 
 async function startMic() {
   if (micStream) return;
-  micChunkCount = 0;
-  micStream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-  });
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  micCtx = new AudioCtx();
-  if (micCtx.state === "suspended") {
-    await micCtx.resume().catch(() => {});
-  }
-  const source = micCtx.createMediaStreamSource(micStream);
-  // Silent sink keeps Chromium/Electron pulling audio frames without echoing mic to speakers.
-  micGain = micCtx.createGain();
-  micGain.gain.value = 0;
-  micGain.connect(micCtx.destination);
+  if (startingMic) return startingMic;
+  startingMic = (async () => {
+    micChunkCount = 0;
+    const stream = await openMicStream();
+    micStream = stream;
+    const track = stream.getAudioTracks()[0];
+    if (track) {
+      logDebug(`mic track opened: "${track.label || "default"}" state=${track.readyState} muted=${track.muted}`);
+      track.onended = () => {
+        logDebug("mic track ended unexpectedly");
+        if (isLive) {
+          addMessage("error", "Microphone disconnected — reconnect mic and restart Live.");
+        }
+      };
+    }
 
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    micCtx = new AudioCtx();
+    if (micCtx.state === "suspended") {
+      await micCtx.resume().catch(() => {});
+    }
+    logDebug(`micCtx ready: sampleRate=${micCtx.sampleRate} state=${micCtx.state}`);
+    const source = micCtx.createMediaStreamSource(micStream);
+    // Silent sink keeps Chromium/Electron pulling audio frames without echoing mic to speakers.
+    micGain = micCtx.createGain();
+    micGain.gain.value = 0;
+    micGain.connect(micCtx.destination);
+
+    try {
+      await micCtx.audioWorklet.addModule("audio-processor.js");
+      micNode = new AudioWorkletNode(micCtx, "pcm-16k-processor");
+      micNode.port.onmessage = (evt) => handlePcmChunk(evt.data.pcm, evt.data.rms);
+      source.connect(micNode);
+      micNode.connect(micGain);
+      logDebug("mic pipeline: AudioWorkletNode active");
+    } catch (err) {
+      // Fallback for packaged file:// / app.asar environments where AudioWorklet loading fails.
+      logDebug(`AudioWorklet failed (${err.message}), using ScriptProcessorNode fallback`);
+      const ratio = micCtx.sampleRate / 16000;
+      let buf = [];
+      let readPos = 0;
+      const proc = micCtx.createScriptProcessor(4096, 1, 1);
+      proc.onaudioprocess = (evt) => {
+        const ch = evt.inputBuffer.getChannelData(0);
+        let sumSq = 0;
+        let count = 0;
+        while (readPos < ch.length) {
+          const s = Math.max(-1, Math.min(1, ch[Math.floor(readPos)]));
+          sumSq += s * s;
+          count++;
+          buf.push(s < 0 ? s * 0x8000 : s * 0x7fff);
+          readPos += ratio;
+        }
+        readPos -= ch.length;
+        if (buf.length >= 1600) {
+          const out = new Int16Array(buf);
+          buf = [];
+          handlePcmChunk(out.buffer, Math.sqrt(sumSq / Math.max(1, count)));
+        }
+      };
+      source.connect(proc);
+      proc.connect(micGain);
+      micNode = proc;
+    }
+  })();
   try {
-    await micCtx.audioWorklet.addModule("audio-processor.js");
-    micNode = new AudioWorkletNode(micCtx, "pcm-16k-processor");
-    micNode.port.onmessage = (evt) => handlePcmChunk(evt.data.pcm, evt.data.rms);
-    source.connect(micNode);
-    micNode.connect(micGain);
-  } catch {
-    // Fallback for packaged file:// / app.asar environments where AudioWorklet loading fails.
-    const ratio = micCtx.sampleRate / 16000;
-    let buf = [];
-    let readPos = 0;
-    const proc = micCtx.createScriptProcessor(4096, 1, 1);
-    proc.onaudioprocess = (evt) => {
-      const ch = evt.inputBuffer.getChannelData(0);
-      let sumSq = 0;
-      let count = 0;
-      while (readPos < ch.length) {
-        const s = Math.max(-1, Math.min(1, ch[Math.floor(readPos)]));
-        sumSq += s * s;
-        count++;
-        buf.push(s < 0 ? s * 0x8000 : s * 0x7fff);
-        readPos += ratio;
-      }
-      readPos -= ch.length;
-      if (buf.length >= 1600) {
-        const out = new Int16Array(buf);
-        buf = [];
-        handlePcmChunk(out.buffer, Math.sqrt(sumSq / Math.max(1, count)));
-      }
-    };
-    source.connect(proc);
-    proc.connect(micGain);
-    micNode = proc;
+    await startingMic;
+  } catch (err) {
+    stopMic();
+    throw err;
+  } finally {
+    startingMic = null;
   }
 }
 
 function stopMic() {
+  clearMicWatchdog();
   if (micNode) { micNode.disconnect(); micNode = null; }
   if (micGain) { micGain.disconnect(); micGain = null; }
   if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
@@ -313,7 +383,16 @@ api.onEvent((evt) => {
     case "session":
       isLive = Boolean(evt.active);
       el.liveBtn.classList.toggle("live-on", isLive);
-      if (!isLive) {
+      if (isLive) {
+        micChunkCount = 0;
+        scheduleMicWatchdog();
+        if (!micStream && !startingMic) {
+          startMic().catch((err) => {
+            logDebug(`auto startMic on session:true failed: ${err.message}`);
+            addMessage("error", `Mic error: ${err.message}`);
+          });
+        }
+      } else {
         stopScreenShare();
         stopMic();
         player.interrupt();
@@ -322,7 +401,10 @@ api.onEvent((evt) => {
       }
       break;
     case "wakeAutoStart":
-      startMic().catch(() => {});
+      startMic().catch((err) => {
+        logDebug(`wakeAutoStart mic failed: ${err.message}`);
+        addMessage("error", `Mic error: ${err.message}`);
+      });
       player.ensureContext();
       break;
     case "state":

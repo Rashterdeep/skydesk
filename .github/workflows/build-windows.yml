@@ -60,9 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v1.3.1"
+          $tag = "v1.3.2"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Voice Reply ON/OFF Toggle)" --notes "Added one-click Speaker Mute/Unmute button on the floating pill, Voice Reply ON/OFF toggle in Settings, and Hindi/English voice commands ('awaaz band karo', 'mute', 'chup ho jao', 'voice on', 'unmute')."
+            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Critical Voice Mic Fix)" --notes "Fixed the root cause where starting Gemini Live emitted session:false and immediately shut down the microphone before listening. Added auto-start mic safety net, constrained/plain getUserMedia fallback, explicit START_OF_ACTIVITY_INTERRUPTS barge-in, 3s mic watchdog warning, and live audio telemetry in debug.log."
           } else {
             gh release upload $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --clobber
           }
