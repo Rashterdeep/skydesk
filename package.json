@@ -1,6 +1,6 @@
 {
   "name": "skydesk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Open-source Electron + Gemini Live voice AI desktop assistant for Windows (Hindi, Haryanvi, Hinglish, English)",
   "main": "src/main/main.js",
   "license": "MIT",

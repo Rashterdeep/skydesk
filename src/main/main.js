@@ -45,8 +45,11 @@ function emitToHud(payload) {
   }
 }
 
-function showTargetOverlay(elements = []) {
-  if (!elements || elements.length === 0) return;
+const PILL_WIDTH = 540;
+const PILL_HEIGHT = 78;
+const DRAWER_HEIGHT = 450;
+
+function ensureOverlayWindow() {
   const primary = screen.getPrimaryDisplay().bounds;
   if (!overlayWindow || overlayWindow.isDestroyed()) {
     overlayWindow = new BrowserWindow({
@@ -68,19 +71,41 @@ function showTargetOverlay(elements = []) {
     });
     overlayWindow.setIgnoreMouseEvents(true);
     overlayWindow.loadFile(path.join(__dirname, "..", "renderer", "overlay.html"));
-    overlayWindow.webContents.once("did-finish-load", () => {
-      overlayWindow?.webContents.send("overlay:targets", elements);
+    return new Promise((resolve) => {
+      overlayWindow.webContents.once("did-finish-load", () => resolve(overlayWindow));
     });
-  } else {
-    overlayWindow.setBounds(primary);
-    overlayWindow.showInactive();
-    overlayWindow.webContents.send("overlay:targets", elements);
   }
+  overlayWindow.setBounds(primary);
+  overlayWindow.showInactive();
+  return Promise.resolve(overlayWindow);
+}
 
+function scheduleOverlayClear(ms = 3200) {
   if (overlayHideTimer) clearTimeout(overlayHideTimer);
   overlayHideTimer = setTimeout(() => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();
-  }, 5000);
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send("overlay:clear");
+      setTimeout(() => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();
+      }, 220);
+    }
+  }, ms);
+}
+
+function showTargetOverlay(elements = []) {
+  if (!elements || elements.length === 0) return;
+  ensureOverlayWindow().then((win) => {
+    win?.webContents.send("overlay:targets", elements);
+    scheduleOverlayClear(5000);
+  });
+}
+
+function showCursorOverlay(cursorData) {
+  if (!cursorData) return;
+  ensureOverlayWindow().then((win) => {
+    win?.webContents.send("overlay:cursor", cursorData);
+    scheduleOverlayClear(cursorData.click ? 1800 : 2800);
+  });
 }
 
 function registerEscapeStop(active) {
@@ -148,6 +173,7 @@ const toolDispatcher = () =>
     requestApproval,
     captureScreenshot: saveScreenshotPng,
     onShowOverlay: showTargetOverlay,
+    onCursor: showCursorOverlay,
   });
 
 function stopLiveSession() {
@@ -230,25 +256,29 @@ function startLiveSession() {
   return { ok: true };
 }
 
-function positionHud() {
-  if (!hudWindow) return;
+let hudExpanded = false;
+
+function positionHud(expanded = hudExpanded) {
+  if (!hudWindow || hudWindow.isDestroyed()) return;
   const wa = screen.getPrimaryDisplay().workArea;
-  const [w, h] = hudWindow.getSize();
-  hudWindow.setPosition(
-    Math.round(wa.x + wa.width - w - 24),
-    Math.round(wa.y + wa.height - h - 24)
-  );
+  const targetH = expanded ? DRAWER_HEIGHT : PILL_HEIGHT;
+  const x = Math.round(wa.x + (wa.width - PILL_WIDTH) / 2);
+  const y = Math.round(wa.y + wa.height - targetH - 22);
+  hudWindow.setBounds({ x, y, width: PILL_WIDTH, height: targetH }, false);
 }
 
 function createHudWindow() {
+  const wa = screen.getPrimaryDisplay().workArea;
   hudWindow = new BrowserWindow({
-    width: 410,
-    height: 510,
+    x: Math.round(wa.x + (wa.width - PILL_WIDTH) / 2),
+    y: Math.round(wa.y + wa.height - PILL_HEIGHT - 22),
+    width: PILL_WIDTH,
+    height: PILL_HEIGHT,
     frame: false,
     transparent: true,
     resizable: false,
     alwaysOnTop: true,
-    skipTaskbar: false,
+    skipTaskbar: true,
     hasShadow: false,
     icon: ICON_PATH,
     webPreferences: {
@@ -259,7 +289,7 @@ function createHudWindow() {
   });
 
   hudWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
-  positionHud();
+  hudWindow.once("ready-to-show", () => positionHud(false));
 
   hudWindow.on("close", (event) => {
     if (!isQuitting) {
@@ -315,10 +345,13 @@ function createTray() {
 
 function toggleHud() {
   if (!hudWindow) return;
-  if (hudWindow.isVisible()) hudWindow.hide();
-  else {
+  if (hudWindow.isVisible() && hudWindow.isFocused()) {
+    hudWindow.hide();
+  } else {
+    positionHud(hudExpanded);
     hudWindow.show();
     hudWindow.focus();
+    emitToHud({ type: "focusInput" });
   }
 }
 
@@ -439,6 +472,10 @@ function wireIpc() {
     }
   });
 
+  ipcMain.on("ui:setExpanded", (_evt, expanded) => {
+    hudExpanded = Boolean(expanded);
+    positionHud(hudExpanded);
+  });
   ipcMain.on("ui:openSettings", () => openSettingsWindow());
   ipcMain.on("ui:hideHud", () => hudWindow?.hide());
   ipcMain.on("ui:quit", () => {

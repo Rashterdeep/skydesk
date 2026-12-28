@@ -164,6 +164,7 @@ async function clickElementByName({
   action = "click", // click | hover
   windowTitle = "",
   onMatches = null,
+  onCursor = null,
 } = {}) {
   const found = await findUiElements({ query: name, windowTitle, maxResults: 12 });
   if (!found.ok) return found;
@@ -187,13 +188,32 @@ async function clickElementByName({
   if (!picked) return { ok: false, error: "Could not select target element." };
   const target = picked.element;
   if (onMatches) onMatches([target]);
+  if (onCursor) {
+    onCursor({
+      x: target.cx,
+      y: target.cy,
+      label: `${action === "hover" ? "Pointing" : "Clicking"} · ${String(target.name).slice(0, 18)}`,
+      click: action === "click",
+    });
+  }
 
-  const moveAndAct =
+  const glideSteps = `
+$cur = [System.Windows.Forms.Cursor]::Position
+$steps = 14
+for ($i = 1; $i -le $steps; $i++) {
+  $t = $i / $steps
+  $ease = 1 - [Math]::Pow(1 - $t, 3)
+  $nx = [int]($cur.X + (${target.cx} - $cur.X) * $ease)
+  $ny = [int]($cur.Y + (${target.cy} - $cur.Y) * $ease)
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($nx, $ny)
+  Start-Sleep -Milliseconds 12
+}
+`;
+  const clickPart =
     action === "hover"
-      ? `[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${target.cx}, ${target.cy})`
+      ? ""
       : `
-[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${target.cx}, ${target.cy})
-Start-Sleep -Milliseconds 50
+Start-Sleep -Milliseconds 40
 [SkyDeskUiaMouse]::mouse_event(0x02, 0, 0, 0, 0)
 Start-Sleep -Milliseconds 35
 [SkyDeskUiaMouse]::mouse_event(0x04, 0, 0, 0, 0)
@@ -202,7 +222,8 @@ Start-Sleep -Milliseconds 35
   const ps = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int i);' -Name SkyDeskUiaMouse -Namespace SkyDesk
-${moveAndAct}
+${glideSteps}
+${clickPart}
 `;
   const res = await runPs(ps);
   return res.ok

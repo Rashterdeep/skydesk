@@ -9,41 +9,121 @@
       background: transparent;
       overflow: hidden;
       pointer-events: none;
-      font-family: "Segoe UI", system-ui, sans-serif;
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     }
+
+    /* Highlight rings for matching UI Automation elements */
     .ring {
       position: fixed;
-      border: 2.5px solid #22d3ee;
+      border: 2px solid #22d3ee;
       border-radius: 10px;
-      background: rgba(34, 211, 238, 0.14);
-      box-shadow: 0 0 18px rgba(34, 211, 238, 0.75);
-      animation: pop 0.2s ease-out;
+      background: rgba(34, 211, 238, 0.12);
+      animation: ringPop 0.18s ease-out;
+      will-change: transform, opacity;
     }
     .tag {
       position: absolute;
-      top: -22px;
+      top: -24px;
       left: -2px;
-      background: #0ea5e9;
-      color: #fff;
+      background: rgba(15, 23, 42, 0.92);
+      color: #7dd3fc;
+      border: 1px solid rgba(34, 211, 238, 0.65);
       font-size: 11px;
       font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
       white-space: nowrap;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     }
-    @keyframes pop {
-      from { transform: scale(1.12); opacity: 0; }
+    @keyframes ringPop {
+      from { transform: scale(1.08); opacity: 0; }
       to { transform: scale(1); opacity: 1; }
+    }
+
+    /* Glowing SkyDesk AI Cursor (like OpenAI Skydive / Operator) */
+    .ai-cursor {
+      position: fixed;
+      top: 0;
+      left: 0;
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+      opacity: 0;
+      transform: translate3d(-100px, -100px, 0);
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+      will-change: transform, opacity;
+      z-index: 10;
+    }
+    .ai-cursor.visible { opacity: 1; }
+
+    .cursor-svg {
+      width: 26px;
+      height: 26px;
+      filter: drop-shadow(0 2px 8px rgba(56, 189, 248, 0.85));
+    }
+    .cursor-pill {
+      margin-top: 16px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95));
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      color: #e0f2fe;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    /* Click ripple effect */
+    .ripple {
+      position: fixed;
+      width: 44px;
+      height: 44px;
+      margin-left: -22px;
+      margin-top: -22px;
+      border-radius: 50%;
+      border: 2.5px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.18);
+      pointer-events: none;
+      animation: rippleOut 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      will-change: transform, opacity;
+    }
+    @keyframes rippleOut {
+      from { transform: scale(0.25); opacity: 0.95; }
+      to { transform: scale(1.6); opacity: 0; }
     }
   </style>
 </head>
 <body>
-  <div id="layer"></div>
+  <div id="targets"></div>
+
+  <div class="ai-cursor" id="aiCursor">
+    <svg class="cursor-svg" viewBox="0 0 28 28" fill="none">
+      <defs>
+        <linearGradient id="cg" x1="0" y1="0" x2="28" y2="28">
+          <stop offset="0%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#6366f1"/>
+        </linearGradient>
+      </defs>
+      <path d="M5 3L23 12.2L14.5 14.9L11.8 23.5L5 3Z" fill="url(#cg)" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>
+    <div class="cursor-pill" id="cursorLabel">SkyDesk</div>
+  </div>
+
   <script>
-    const layer = document.getElementById("layer");
+    const targetsEl = document.getElementById("targets");
+    const cursorEl = document.getElementById("aiCursor");
+    const labelEl = document.getElementById("cursorLabel");
+
+    function spawnRipple(x, y) {
+      const r = document.createElement("div");
+      r.className = "ripple";
+      r.style.left = `${x}px`;
+      r.style.top = `${y}px`;
+      document.body.appendChild(r);
+      setTimeout(() => r.remove(), 480);
+    }
+
     window.overlayApi.onTargets((items) => {
-      layer.innerHTML = "";
+      targetsEl.innerHTML = "";
       (items || []).forEach((el, idx) => {
         const box = document.createElement("div");
         box.className = "ring";
@@ -54,10 +134,24 @@
 
         const tag = document.createElement("div");
         tag.className = "tag";
-        tag.textContent = `${idx + 1} · ${el.name.slice(0, 22)}`;
+        tag.textContent = `${idx + 1} · ${String(el.name || "").slice(0, 22)}`;
         box.appendChild(tag);
-        layer.appendChild(box);
+        targetsEl.appendChild(box);
       });
+    });
+
+    window.overlayApi.onCursor(({ x, y, label = "SkyDesk", click = false }) => {
+      cursorEl.classList.add("visible");
+      cursorEl.style.transform = `translate3d(${Math.round(x - 4)}px, ${Math.round(y - 3)}px, 0)`;
+      labelEl.textContent = label;
+      if (click) {
+        setTimeout(() => spawnRipple(x, y), 240);
+      }
+    });
+
+    window.overlayApi.onClear(() => {
+      targetsEl.innerHTML = "";
+      cursorEl.classList.remove("visible");
     });
   </script>
 </body>

@@ -4,28 +4,31 @@ const api = window.skydesk;
 const player = new window.LiveAudioPlayer(24000);
 
 const el = {
-  orb: document.getElementById("orbBtn"),
-  halo: document.getElementById("orbHalo"),
-  dot: document.getElementById("statusDot"),
-  status: document.getElementById("statusText"),
+  drawer: document.getElementById("drawer"),
+  drawerStatus: document.getElementById("drawerStatus"),
   langBadge: document.getElementById("langBadge"),
   transcript: document.getElementById("transcript"),
   emptyHint: document.getElementById("emptyHint"),
-  textForm: document.getElementById("textForm"),
-  textInput: document.getElementById("textInput"),
-  liveBtn: document.getElementById("liveBtn"),
-  screenBtn: document.getElementById("screenBtn"),
-  shotBtn: document.getElementById("shotBtn"),
-  settingsBtn: document.getElementById("settingsBtn"),
-  hideBtn: document.getElementById("hideBtn"),
+  clearChatBtn: document.getElementById("clearChatBtn"),
   approvalCard: document.getElementById("approvalCard"),
   approvalBody: document.getElementById("approvalBody"),
   allowBtn: document.getElementById("allowBtn"),
   denyBtn: document.getElementById("denyBtn"),
+  orbBtn: document.getElementById("orbBtn"),
+  orbRing: document.getElementById("orbRing"),
+  textForm: document.getElementById("textForm"),
+  textInput: document.getElementById("textInput"),
+  liveBtn: document.getElementById("liveBtn"),
+  screenBtn: document.getElementById("screenBtn"),
+  cursorBtn: document.getElementById("cursorBtn"),
+  expandBtn: document.getElementById("expandBtn"),
+  settingsBtn: document.getElementById("settingsBtn"),
 };
 
 let isLive = false;
 let isSharingScreen = false;
+let isExpanded = false;
+let aiCursorEnabled = true;
 let screenTimer = null;
 let micStream = null;
 let micCtx = null;
@@ -33,21 +36,42 @@ let micNode = null;
 let activeUserBubble = null;
 let activeAiBubble = null;
 let currentApprovalId = null;
+let lastRmsUpdate = 0;
+
+function setExpanded(next) {
+  const target = Boolean(next);
+  if (target === isExpanded) return;
+  isExpanded = target;
+  el.drawer.classList.toggle("hidden", !isExpanded);
+  el.expandBtn.classList.toggle("rotated", isExpanded);
+  api.setExpanded(isExpanded);
+  if (isExpanded) {
+    el.transcript.scrollTop = el.transcript.scrollHeight;
+  }
+}
 
 function setState(state) {
-  el.orb.className = `orb ${state}`;
+  el.orbBtn.className = `orb-btn ${state}`;
   const labels = {
     idle: "Ready · Ctrl+Space",
-    connecting: "Connecting to Gemini Live…",
-    listening: isSharingScreen ? "Sun raha hoon + Screen live…" : "Sun raha hoon sir… boliye",
-    thinking: "Ji sir, action chala raha hoon…",
-    speaking: "Bol raha hoon sir… (bole toh ruk jaunga)",
-    error: "Connection / setup issue — check below",
+    connecting: "Connecting Gemini Live…",
+    listening: isSharingScreen ? "Listening + Screen live…" : "Sun raha hoon sir…",
+    thinking: "Action chala raha hoon…",
+    speaking: "Bol raha hoon sir…",
+    error: "Check message below",
   };
-  el.status.textContent = labels[state] || state;
+  el.drawerStatus.textContent = labels[state] || state;
+  if (state === "listening") {
+    el.textInput.placeholder = isSharingScreen ? "Live + Screen ON — boliye sir…" : "Listening… boliye sir";
+  } else if (state === "speaking") {
+    el.textInput.placeholder = "Speaking… interrupt anytime";
+  } else {
+    el.textInput.placeholder = "Ask SkyDesk…  (Ctrl+Space)";
+  }
 }
 
 function addMessage(kind, text) {
+  if (!isExpanded) setExpanded(true);
   if (el.emptyHint) el.emptyHint.remove();
   const div = document.createElement("div");
   div.className = `msg ${kind}`;
@@ -84,8 +108,15 @@ async function startMic() {
   micNode = new AudioWorkletNode(micCtx, "pcm-16k-processor");
   micNode.port.onmessage = (evt) => {
     const { pcm, rms } = evt.data;
-    const scale = 1 + Math.min(0.6, rms * 6);
-    el.halo.style.transform = `scale(${scale.toFixed(2)})`;
+    const now = performance.now();
+    // Throttle visual halo updates to ~20fps so the UI stays silky and zero-lag.
+    if (now - lastRmsUpdate > 50) {
+      lastRmsUpdate = now;
+      const scale = 1 + Math.min(0.55, rms * 5.5);
+      const opacity = Math.min(0.9, 0.3 + rms * 4);
+      el.orbRing.style.transform = `scale(${scale.toFixed(2)})`;
+      el.orbRing.style.opacity = opacity.toFixed(2);
+    }
     if (isLive) {
       api.sendAudio(arrayBufferToBase64(pcm));
     }
@@ -94,34 +125,23 @@ async function startMic() {
 }
 
 function stopMic() {
-  if (micNode) {
-    micNode.disconnect();
-    micNode = null;
-  }
-  if (micCtx) {
-    micCtx.close().catch(() => {});
-    micCtx = null;
-  }
-  if (micStream) {
-    micStream.getTracks().forEach((t) => t.stop());
-    micStream = null;
-  }
-  el.halo.style.transform = "scale(1)";
+  if (micNode) { micNode.disconnect(); micNode = null; }
+  if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  el.orbRing.style.transform = "scale(1)";
+  el.orbRing.style.opacity = "0.45";
 }
 
 function stopScreenShare() {
   isSharingScreen = false;
-  el.screenBtn.classList.remove("active");
-  el.screenBtn.textContent = "Share Screen";
-  if (screenTimer) {
-    clearInterval(screenTimer);
-    screenTimer = null;
-  }
+  el.screenBtn.classList.remove("screen-on");
+  if (screenTimer) { clearInterval(screenTimer); screenTimer = null; }
 }
 
 async function toggleScreenShare() {
   if (isSharingScreen) {
     stopScreenShare();
+    setState(isLive ? "listening" : "idle");
     return;
   }
   if (!isLive) {
@@ -129,9 +149,7 @@ async function toggleScreenShare() {
     if (!started) return;
   }
   isSharingScreen = true;
-  el.screenBtn.classList.add("active");
-  el.screenBtn.textContent = "Screen ON";
-
+  el.screenBtn.classList.add("screen-on");
   const sendFrame = async () => {
     if (!isLive || !isSharingScreen) return;
     const jpegB64 = await api.captureScreenFrame();
@@ -139,7 +157,8 @@ async function toggleScreenShare() {
   };
   await sendFrame();
   screenTimer = setInterval(sendFrame, 1200);
-  addMessage("notice", "Live screen sharing ON — ab pucho: 'Screen pe kya chal raha hai?'");
+  setState("listening");
+  addMessage("notice", "Screen sharing ON — pucho 'Screen pe kya chal raha hai?'");
 }
 
 async function toggleLive() {
@@ -154,7 +173,7 @@ async function toggleLive() {
     await startMic();
     player.ensureContext();
   } catch (err) {
-    addMessage("error", `Microphone access failed: ${err.message}`);
+    addMessage("error", `Mic error: ${err.message}`);
     setState("error");
     return false;
   }
@@ -166,16 +185,25 @@ async function toggleLive() {
   return true;
 }
 
+el.orbBtn.addEventListener("click", () => toggleLive());
 el.liveBtn.addEventListener("click", () => toggleLive());
-el.orb.addEventListener("click", () => toggleLive());
 el.screenBtn.addEventListener("click", () => toggleScreenShare());
+el.expandBtn.addEventListener("click", () => setExpanded(!isExpanded));
 el.settingsBtn.addEventListener("click", () => api.openSettings());
-el.hideBtn.addEventListener("click", () => api.hideHud());
 
-el.shotBtn.addEventListener("click", async () => {
-  const res = await api.takeScreenshot();
-  if (res.ok) addMessage("notice", `Screenshot saved: ${res.path}`);
-  else addMessage("error", res.error || "Screenshot failed.");
+el.cursorBtn.addEventListener("click", async () => {
+  aiCursorEnabled = !aiCursorEnabled;
+  el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
+  await api.saveSettings({ aiCursorEnabled });
+  if (isExpanded) {
+    addMessage("notice", aiCursorEnabled ? "AI Cursor ON" : "AI Cursor OFF");
+  }
+});
+
+el.clearChatBtn.addEventListener("click", () => {
+  el.transcript.innerHTML = "";
+  activeUserBubble = null;
+  activeAiBubble = null;
 });
 
 el.textForm.addEventListener("submit", async (e) => {
@@ -199,13 +227,22 @@ el.denyBtn.addEventListener("click", () => {
   el.approvalCard.classList.add("hidden");
 });
 
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (isLive) toggleLive();
+    else if (isExpanded) setExpanded(false);
+    else api.hideHud();
+  }
+});
+
 api.onEvent((evt) => {
   switch (evt.type) {
+    case "focusInput":
+      el.textInput.focus();
+      break;
     case "session":
       isLive = Boolean(evt.active);
-      el.liveBtn.classList.toggle("active", isLive);
-      el.liveBtn.textContent = isLive ? "Stop Live" : "Go Live";
-      el.dot.classList.toggle("live", isLive);
+      el.liveBtn.classList.toggle("live-on", isLive);
       if (!isLive) {
         stopScreenShare();
         stopMic();
@@ -251,8 +288,9 @@ api.onEvent((evt) => {
       addMessage("tool", `${evt.name}: ${evt.result?.ok === false ? evt.result.error || "cancelled" : "done"}`);
       break;
     case "approval":
+      if (!isExpanded) setExpanded(true);
       currentApprovalId = evt.id;
-      el.approvalBody.textContent = `Allow "${evt.tool}"?\n${JSON.stringify(evt.args || {})}`;
+      el.approvalBody.textContent = `Allow "${evt.tool}"? ${JSON.stringify(evt.args || {})}`;
       el.approvalCard.classList.remove("hidden");
       break;
     case "notice":
@@ -263,8 +301,10 @@ api.onEvent((evt) => {
       setState("error");
       break;
     case "settingsUpdated":
-      if (evt.settings?.languageMode) {
-        el.langBadge.textContent = evt.settings.languageMode.toUpperCase();
+      if (evt.settings?.languageMode) el.langBadge.textContent = evt.settings.languageMode.toUpperCase();
+      if (typeof evt.settings?.aiCursorEnabled === "boolean") {
+        aiCursorEnabled = evt.settings.aiCursorEnabled;
+        el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
       }
       break;
   }
@@ -272,10 +312,8 @@ api.onEvent((evt) => {
 
 api.getSettings().then((s) => {
   if (s?.languageMode) el.langBadge.textContent = s.languageMode.toUpperCase();
-  if (!s?.hasGeminiKey) {
-    addMessage(
-      "notice",
-      "Free local commands work now! For real-time Gemini Live voice + screen vision, click Settings and add your Gemini API key."
-    );
+  if (typeof s?.aiCursorEnabled === "boolean") {
+    aiCursorEnabled = s.aiCursorEnabled;
+    el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
   }
 });

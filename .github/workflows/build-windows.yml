@@ -60,9 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v1.1.0"
+          $tag = "v1.2.0"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Electron + Gemini Live + UIA)" --notes "SkyDesk v1.1.0 closes every key gap vs Jiwa while adding extras: DPI-safe Windows UI Automation element clicking with glowing numbered highlight overlay ('left wala', 'right wala'), background window snapping without stealing focus, expanded Hinglish browser commands, OpenRouter :free / DeepSeek / OpenAI fallback brain, Gemini Live goAway auto-reconnect, plus WhatsApp calling, Website Builder, FFmpeg Video Editor, and Haryanvi dialect mode."
+            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Floating Pill UI + AI Cursor)" --notes "Modern zero-lag 60fps floating Dynamic Island / Spotlight pill (Ctrl+Space summons & focuses instantly), sleek Settings with pill toggle switches, and a glowing SkyDesk AI Cursor overlay with smooth eased cursor glide, action labels, and click ripples!"
           } else {
             gh release upload $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --clobber
           }

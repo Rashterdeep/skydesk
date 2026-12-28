@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("skydesk", {
   replyApproval: (id, approved) => ipcRenderer.send("approval:reply", { id, approved }),
 
   // Windows & UI
+  setExpanded: (expanded) => ipcRenderer.send("ui:setExpanded", Boolean(expanded)),
   openSettings: () => ipcRenderer.send("ui:openSettings"),
   hideHud: () => ipcRenderer.send("ui:hideHud"),
   quitApp: () => ipcRenderer.send("ui:quit"),

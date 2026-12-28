@@ -195,21 +195,50 @@ async function launchApp(appName) {
   return { ok: true, app: appName };
 }
 
-async function moveMouse(x, y) {
+async function moveMouse(x, y, onCursor = null, label = "Pointing") {
   const xi = Math.round(Number(x));
   const yi = Math.round(Number(y));
+  if (onCursor) onCursor({ x: xi, y: yi, label, click: false });
   const ps = `
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${xi}, ${yi})
+$cur = [System.Windows.Forms.Cursor]::Position
+$steps = 12
+for ($i = 1; $i -le $steps; $i++) {
+  $t = $i / $steps
+  $ease = 1 - [Math]::Pow(1 - $t, 3)
+  $nx = [int]($cur.X + (${xi} - $cur.X) * $ease)
+  $ny = [int]($cur.Y + (${yi} - $cur.Y) * $ease)
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($nx, $ny)
+  Start-Sleep -Milliseconds 12
+}
 `;
   const res = await runPowerShell(ps);
   return res.ok ? { ok: true, x: xi, y: yi } : { ok: false, error: res.stderr };
 }
 
-async function clickMouse({ x, y, button = "left", doubleClick = false } = {}) {
+async function clickMouse({ x, y, button = "left", doubleClick = false, onCursor = null } = {}) {
+  if (onCursor && x !== undefined && y !== undefined) {
+    onCursor({
+      x: Math.round(Number(x)),
+      y: Math.round(Number(y)),
+      label: doubleClick ? "Double click" : button === "right" ? "Right click" : "Clicking",
+      click: true,
+    });
+  }
   const moveCmd =
     x !== undefined && y !== undefined
-      ? `[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(${Math.round(x)}, ${Math.round(y)}); Start-Sleep -Milliseconds 60;`
+      ? `
+$cur = [System.Windows.Forms.Cursor]::Position
+$steps = 12
+for ($i = 1; $i -le $steps; $i++) {
+  $t = $i / $steps
+  $ease = 1 - [Math]::Pow(1 - $t, 3)
+  $nx = [int]($cur.X + (${Math.round(x)} - $cur.X) * $ease)
+  $ny = [int]($cur.Y + (${Math.round(y)} - $cur.Y) * $ease)
+  [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($nx, $ny)
+  Start-Sleep -Milliseconds 12
+}
+Start-Sleep -Milliseconds 40;`
       : "";
   const isRight = String(button).toLowerCase() === "right";
   const down = isRight ? "0x08" : "0x02";

@@ -7,58 +7,73 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="island" id="island">
-    <header class="header">
-      <div class="brand-wrap">
-        <span class="dot" id="statusDot"></span>
-        <span class="brand">SkyDesk</span>
-        <span class="badge" id="langBadge">HINGLISH</span>
+  <div class="shell" id="shell">
+    <!-- Expandable sleek response drawer (hidden in compact pill mode) -->
+    <section class="drawer hidden" id="drawer">
+      <div class="drawer-head">
+        <div class="drawer-title">
+          <span class="pill-tag" id="langBadge">HINGLISH</span>
+          <span class="drawer-status" id="drawerStatus">SkyDesk Live</span>
+        </div>
+        <button class="tiny-icon" id="clearChatBtn" title="Clear transcript">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+        </button>
       </div>
-      <div class="header-actions">
-        <button class="icon-btn" id="settingsBtn" title="Settings">Settings</button>
-        <button class="icon-btn" id="hideBtn" title="Hide (Ctrl+Space)">Hide</button>
-      </div>
-    </header>
 
-    <section class="orb-stage">
-      <div class="orb-halo" id="orbHalo"></div>
-      <button class="orb" id="orbBtn" title="Start / Stop Live Voice">
-        <span class="orb-shine"></span>
-      </button>
-      <div class="status-text" id="statusText">Ready · Ctrl+Space</div>
+      <div class="approval hidden" id="approvalCard">
+        <div class="approval-text" id="approvalBody"></div>
+        <div class="approval-btns">
+          <button class="chip-btn ghost" id="denyBtn">Cancel</button>
+          <button class="chip-btn amber" id="allowBtn">Allow</button>
+        </div>
+      </div>
+
+      <div class="transcript" id="transcript">
+        <div class="empty" id="emptyHint">
+          Say or type anything — <em>“PC khol de”</em>, <em>“Chrome aur Notepad side by side”</em>, or <em>“Review button par mouse le jao”</em>.
+        </div>
+      </div>
     </section>
 
-    <div class="approval-card hidden" id="approvalCard">
-      <div class="approval-title">Safety Check</div>
-      <div class="approval-body" id="approvalBody"></div>
-      <div class="approval-actions">
-        <button class="btn-deny" id="denyBtn">Cancel</button>
-        <button class="btn-allow" id="allowBtn">Allow</button>
+    <!-- Primary floating Spotlight / Dynamic Island pill -->
+    <div class="pill" id="pill">
+      <button class="orb-btn" id="orbBtn" title="Start / Stop Live Voice">
+        <span class="orb-ring" id="orbRing"></span>
+        <span class="orb-core" id="orbCore"></span>
+      </button>
+
+      <form class="cmd-form" id="textForm">
+        <input
+          id="textInput"
+          type="text"
+          placeholder="Ask SkyDesk…  (Ctrl+Space)"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </form>
+
+      <div class="actions">
+        <button class="act-btn" id="liveBtn" title="Go Live (Gemini real-time voice)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        </button>
+
+        <button class="act-btn" id="screenBtn" title="Share live screen (1 FPS)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        </button>
+
+        <button class="act-btn active-subtle" id="cursorBtn" title="AI Cursor overlay (ON/OFF)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 4 7.07 17 2.51-7.39L21 11.07Z"/></svg>
+        </button>
+
+        <button class="act-btn" id="expandBtn" title="Expand / collapse chat">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+
+        <button class="act-btn" id="settingsBtn" title="Settings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
       </div>
     </div>
-
-    <main class="transcript" id="transcript">
-      <div class="empty-hint" id="emptyHint">
-        Tap <strong>Go Live</strong> (Gemini Live real-time voice) or type free local commands:<br />
-        <span>“PC khol de” · “Chrome kholo” · “Chrome aur Notepad side by side laga do”</span>
-      </div>
-    </main>
-
-    <form class="input-bar" id="textForm">
-      <input
-        id="textInput"
-        type="text"
-        placeholder="Type command (Hindi / Haryanvi / Hinglish / English)…"
-        autocomplete="off"
-      />
-      <button type="submit" class="send-btn">Send</button>
-    </form>
-
-    <footer class="controls">
-      <button class="btn-live" id="liveBtn">Go Live</button>
-      <button class="btn-screen" id="screenBtn" title="Share live screen (1 FPS) with Gemini">Share Screen</button>
-      <button class="btn-shot" id="shotBtn" title="Save PNG screenshot">Shot</button>
-    </footer>
   </div>
 
   <script src="audio-player.js"></script>

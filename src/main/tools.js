@@ -207,9 +207,10 @@ const FUNCTION_DECLARATIONS = [
   },
 ];
 
-function createToolDispatcher({ settingsStore, requestApproval, captureScreenshot, onShowOverlay }) {
+function createToolDispatcher({ settingsStore, requestApproval, captureScreenshot, onShowOverlay, onCursor }) {
   return async function executeTool(name, args = {}) {
     const settings = settingsStore.data;
+    const cursorCb = settings.aiCursorEnabled !== false ? onCursor || null : null;
     if (name === "run_shell_command" && !settings.allowShellCommands) {
       return { ok: false, error: "Shell commands are disabled in Settings." };
     }
@@ -245,11 +246,12 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
           action: args.action || "click",
           windowTitle: args.windowTitle,
           onMatches: onShowOverlay || null,
+          onCursor: cursorCb,
         });
       case "move_mouse":
-        return desktop.moveMouse(args.x, args.y);
+        return desktop.moveMouse(args.x, args.y, cursorCb);
       case "click_mouse":
-        return desktop.clickMouse(args);
+        return desktop.clickMouse({ ...args, onCursor: cursorCb });
       case "scroll_screen":
         return desktop.scrollScreen(args.direction, args.amount);
       case "type_text":

@@ -16,6 +16,11 @@ function parseLocalCommand(rawText) {
     return { tool: "open_this_pc", args: {}, reply: "Ji sir, This PC khol diya." };
   }
 
+  // Quick AI cursor test / center
+  if (/^(test cursor|cursor test|mouse center|cursor center|cursor dikhao)$/.test(lower)) {
+    return { tool: "move_mouse", args: { x: 640, y: 360 }, reply: "Ji sir, SkyDesk AI Cursor ready hai!" };
+  }
+
   // Open site in a new tab ("naye tab mein youtube kholo" / "open youtube in new tab")
   const newTabSite =
     lower.match(/(?:naye tab mein|new tab mein|new tab me)\s+([a-z0-9.-]+)\s+(?:khol|kholo|open)/) ||
