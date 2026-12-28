@@ -11,6 +11,9 @@ const ids = [
   "wakeWordEnabled",
   "wakePhrase",
   "toggleHotkey",
+  "fallbackProvider",
+  "fallbackModel",
+  "fallbackApiKey",
   "projectsDir",
   "confirmHighRisk",
   "allowShellCommands",
@@ -27,8 +30,8 @@ function updateKeyBadge(s) {
     keyBadge.textContent = s.keyEncrypted ? `Saved (Encrypted) ${s.maskedGeminiKey}` : `Saved ${s.maskedGeminiKey}`;
     keyBadge.classList.add("ok");
   } else {
-    keyBadge.textContent = "No API Key";
-    keyBadge.classList.remove("ok");
+    keyBadge.textContent = s.hasFallbackKey ? `Fallback (${s.fallbackProvider})` : "No API Key";
+    keyBadge.classList.toggle("ok", Boolean(s.hasFallbackKey));
   }
 }
 
@@ -41,6 +44,8 @@ async function load() {
   els.wakeWordEnabled.checked = Boolean(s.wakeWordEnabled);
   els.wakePhrase.value = s.wakePhrase || "hey sky";
   els.toggleHotkey.value = s.toggleHotkey || "CommandOrControl+Space";
+  els.fallbackProvider.value = s.fallbackProvider || "openrouter";
+  els.fallbackModel.value = s.fallbackModel || "meta-llama/llama-3.3-70b-instruct:free";
   els.projectsDir.value = s.projectsDir || "";
   els.confirmHighRisk.checked = Boolean(s.confirmHighRisk);
   els.allowShellCommands.checked = Boolean(s.allowShellCommands);
@@ -56,15 +61,20 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
     wakeWordEnabled: els.wakeWordEnabled.checked,
     wakePhrase: els.wakePhrase.value.trim() || "hey sky",
     toggleHotkey: els.toggleHotkey.value.trim() || "CommandOrControl+Space",
+    fallbackProvider: els.fallbackProvider.value,
+    fallbackModel: els.fallbackModel.value.trim() || "meta-llama/llama-3.3-70b-instruct:free",
     projectsDir: els.projectsDir.value.trim(),
     confirmHighRisk: els.confirmHighRisk.checked,
     allowShellCommands: els.allowShellCommands.checked,
   };
   const rawKey = els.geminiApiKey.value.trim();
   if (rawKey) patch.geminiApiKey = rawKey;
+  const rawFbKey = els.fallbackApiKey.value.trim();
+  if (rawFbKey) patch.fallbackApiKey = rawFbKey;
 
   const updated = await api.saveSettings(patch);
   els.geminiApiKey.value = "";
+  els.fallbackApiKey.value = "";
   updateKeyBadge(updated);
   saveStatus.textContent = "Saved!";
   saveStatus.className = "status-inline ok";

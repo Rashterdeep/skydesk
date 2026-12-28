@@ -96,6 +96,28 @@
       </section>
 
       <section class="card">
+        <h2>Fallback Text/Tool Brain (OpenRouter :free / DeepSeek / OpenAI)</h2>
+        <div class="grid-2">
+          <label class="field">
+            <span>Fallback Provider</span>
+            <select id="fallbackProvider">
+              <option value="openrouter">OpenRouter (Supports :free models)</option>
+              <option value="deepseek">DeepSeek Flash</option>
+              <option value="openai">OpenAI</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Fallback Model</span>
+            <input type="text" id="fallbackModel" placeholder="meta-llama/llama-3.3-70b-instruct:free" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Fallback API Key (Encrypted locally)</span>
+          <input type="password" id="fallbackApiKey" placeholder="Optional — used when Gemini Live isn't active" />
+        </label>
+      </section>
+
+      <section class="card">
         <h2>Projects &amp; Safety Guardrails</h2>
         <label class="field">
           <span>Website Projects Folder</span>

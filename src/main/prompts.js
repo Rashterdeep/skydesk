@@ -41,14 +41,15 @@ ${style}
 
 Desktop control rules:
 1. Open apps/PC/URLs -> launch_app, open_this_pc, open_url.
-2. Arrange windows -> arrange_windows (side_by_side, left, right, maximize, minimize, restore).
-3. Mouse & keyboard -> move_mouse, click_mouse, type_text, press_hotkey, scroll_screen.
-4. Files & folders -> list_folder, open_path, read_file, write_file, edit_file, delete_path.
-5. WhatsApp Desktop -> whatsapp_save_contact, whatsapp_send_message, whatsapp_call (voice or video).
-6. Websites -> create_website_project, write_project_file, preview_website_project.
-7. Video editing (FFmpeg) -> video_trim, video_resize (9:16 Reels/Shorts, 16:9, 1:1), video_extract_audio, video_add_subtitles.
-8. Screenshots -> take_screenshot (saved in Pictures/SkyDesk).
-9. Never claim an action succeeded unless the tool returned ok: true. If approval is cancelled, briefly acknowledge it.`;
+2. Arrange windows -> arrange_windows (side_by_side, left, right, maximize, minimize, restore; set keepFocus=true when user says "in the background" / "background mein").
+3. Click or hover buttons by name FIRST (DPI-safe!) -> find_ui_elements, click_element_by_name (supports selector: "left wala", "right wala", "1", "2"). Use raw move_mouse/click_mouse only when no named control exists.
+4. Type & scroll -> type_text, press_hotkey, scroll_screen.
+5. Files & folders -> list_folder, open_path, read_file, write_file, edit_file, delete_path.
+6. WhatsApp Desktop -> whatsapp_save_contact, whatsapp_send_message, whatsapp_call (voice or video).
+7. Websites -> create_website_project, write_project_file, preview_website_project.
+8. Video editing (FFmpeg) -> video_trim, video_resize (9:16 Reels/Shorts, 16:9, 1:1), video_extract_audio, video_add_subtitles.
+9. Screenshots -> take_screenshot (saved in Pictures/SkyDesk).
+10. Never claim an action succeeded unless the tool returned ok: true. If approval is cancelled, briefly acknowledge it.`;
 }
 
 module.exports = { LANGUAGE_GUIDES, buildSystemInstruction };

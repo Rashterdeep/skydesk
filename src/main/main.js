@@ -16,6 +16,7 @@ const {
   screen,
 } = require("electron");
 
+const { runFallbackChatTurn } = require("./fallback-agent");
 const { GeminiLiveClient } = require("./gemini-live");
 const { parseLocalCommand } = require("./local-commands");
 const { buildSystemInstruction } = require("./prompts");
@@ -28,17 +29,58 @@ const ICON_PATH = path.join(__dirname, "..", "..", "assets", "icon.png");
 let settingsStore = null;
 let hudWindow = null;
 let settingsWindow = null;
+let overlayWindow = null;
+let overlayHideTimer = null;
 let tray = null;
 let liveClient = null;
 let wakeWatcher = null;
 let isQuitting = false;
 let approvalCounter = 0;
+let reconnectTimer = null;
 const pendingApprovals = new Map();
 
 function emitToHud(payload) {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.webContents.send("skydesk:event", payload);
   }
+}
+
+function showTargetOverlay(elements = []) {
+  if (!elements || elements.length === 0) return;
+  const primary = screen.getPrimaryDisplay().bounds;
+  if (!overlayWindow || overlayWindow.isDestroyed()) {
+    overlayWindow = new BrowserWindow({
+      x: primary.x,
+      y: primary.y,
+      width: primary.width,
+      height: primary.height,
+      transparent: true,
+      frame: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      webPreferences: {
+        preload: path.join(__dirname, "overlay-preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    overlayWindow.setIgnoreMouseEvents(true);
+    overlayWindow.loadFile(path.join(__dirname, "..", "renderer", "overlay.html"));
+    overlayWindow.webContents.once("did-finish-load", () => {
+      overlayWindow?.webContents.send("overlay:targets", elements);
+    });
+  } else {
+    overlayWindow.setBounds(primary);
+    overlayWindow.showInactive();
+    overlayWindow.webContents.send("overlay:targets", elements);
+  }
+
+  if (overlayHideTimer) clearTimeout(overlayHideTimer);
+  overlayHideTimer = setTimeout(() => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();
+  }, 5000);
 }
 
 function registerEscapeStop(active) {
@@ -105,9 +147,14 @@ const toolDispatcher = () =>
     settingsStore,
     requestApproval,
     captureScreenshot: saveScreenshotPng,
+    onShowOverlay: showTargetOverlay,
   });
 
 function stopLiveSession() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   registerEscapeStop(false);
   if (liveClient) {
     liveClient.disconnect();
@@ -122,7 +169,7 @@ function startLiveSession() {
   if (!apiKey) {
     emitToHud({
       type: "error",
-      text: "Gemini API key missing — open Settings to add your key (local commands still work free!).",
+      text: "Gemini API key missing — open Settings to add your key (local commands + fallback API still work!).",
     });
     return { ok: false, error: "missing_key" };
   }
@@ -151,7 +198,16 @@ function startLiveSession() {
   client.on("turnComplete", () => emitToHud({ type: "turnComplete" }));
   client.on("toolStart", (info) => emitToHud({ type: "toolStart", ...info }));
   client.on("toolDone", (info) => emitToHud({ type: "toolDone", ...info }));
-  client.on("goAway", () => emitToHud({ type: "notice", text: "Session refreshing soon — tap Live to continue." }));
+  client.on("goAway", () => {
+    emitToHud({ type: "notice", text: "Session expiring — auto-reconnecting Gemini Live…" });
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      if (liveClient === client && !client.closedByUser) {
+        startLiveSession();
+        emitToHud({ type: "wakeAutoStart" });
+      }
+    }, 600);
+  });
   client.on("error", (err) => {
     emitToHud({ type: "error", text: `Gemini Live error: ${err.message || String(err)}` });
   });
@@ -161,7 +217,10 @@ function startLiveSession() {
       registerEscapeStop(false);
       emitToHud({ type: "session", active: false });
       if (!closedByUser && code && code !== 1000) {
-        emitToHud({ type: "error", text: `Live closed (code ${code}): ${reason || "Check API key or model name in Settings."}` });
+        emitToHud({
+          type: "error",
+          text: `Live closed (code ${code}): ${reason || "Check API key or model name in Settings."}`,
+        });
       }
     }
   });
@@ -217,8 +276,8 @@ function openSettingsWindow() {
     return;
   }
   settingsWindow = new BrowserWindow({
-    width: 540,
-    height: 680,
+    width: 560,
+    height: 700,
     minWidth: 480,
     minHeight: 560,
     title: "SkyDesk Settings",
@@ -292,7 +351,6 @@ function registerToggleShortcut() {
   try {
     globalShortcut.register(combo, () => toggleHud());
   } catch {
-    // Fallback if OS reserves shortcut.
     try {
       globalShortcut.register("CommandOrControl+Alt+Space", () => toggleHud());
     } catch {
@@ -317,7 +375,7 @@ function wireIpc() {
     const clean = String(text || "").trim();
     if (!clean) return { ok: false };
 
-    // Instant zero-key local command execution (<100ms) when Live isn't active or matches directly.
+    // 1. Instant zero-key local command (<100ms) when Live isn't active.
     const local = parseLocalCommand(clean);
     if (local && !liveClient) {
       const exec = toolDispatcher();
@@ -325,19 +383,48 @@ function wireIpc() {
       emitToHud({ type: "toolStart", name: local.tool, args: local.args });
       const res = await exec(local.tool, local.args);
       emitToHud({ type: "toolDone", name: local.tool, result: res });
-      emitToHud({ type: "outputTranscript", text: res.ok ? local.reply : `Error: ${res.error}` });
+      emitToHud({
+        type: "outputTranscript",
+        text: res.ok ? (res.message || local.reply) : `Error: ${res.error}`,
+      });
       return { ok: res.ok, local: true, result: res };
     }
 
+    // 2. Active Gemini Live session.
     if (liveClient && liveClient.ready) {
       emitToHud({ type: "inputTranscript", text: clean });
       liveClient.sendText(clean);
       return { ok: true, live: true };
     }
 
+    // 3. Fallback brain (OpenRouter :free / OpenAI / DeepSeek Flash) if configured!
+    const fbKey = settingsStore.getFallbackApiKey();
+    if (fbKey) {
+      emitToHud({ type: "inputTranscript", text: clean });
+      emitToHud({ type: "state", state: "thinking" });
+      try {
+        const res = await runFallbackChatTurn({
+          provider: settingsStore.data.fallbackProvider,
+          apiKey: fbKey,
+          model: settingsStore.data.fallbackModel,
+          systemInstruction: buildSystemInstruction(settingsStore.data),
+          userText: clean,
+          geminiDeclarations: FUNCTION_DECLARATIONS,
+          onToolCall: toolDispatcher(),
+        });
+        emitToHud({ type: "outputTranscript", text: res.text });
+        emitToHud({ type: "state", state: "idle" });
+        return { ok: true, fallback: true };
+      } catch (err) {
+        emitToHud({ type: "error", text: `Fallback error: ${err.message}` });
+        emitToHud({ type: "state", state: "error" });
+        return { ok: false, error: err.message };
+      }
+    }
+
     return {
       ok: false,
-      error: "Live session off — tap 'Go Live' (add Gemini key in Settings) or try local commands like 'PC khol de' / 'Chrome kholo'.",
+      error: "Add a Gemini key (for Live voice) or an OpenRouter :free / DeepSeek / OpenAI fallback key in Settings. Local commands like 'PC khol de' work free!",
     };
   });
 
@@ -421,7 +508,6 @@ if (!gotLock) {
   app.whenReady().then(() => {
     settingsStore = new SettingsStore(app.getPath("userData"), safeStorage);
 
-    // Grant microphone access to our local renderer.
     const ses = require("electron").session.defaultSession;
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(permission === "media" || permission === "display-capture");
@@ -438,6 +524,8 @@ if (!gotLock) {
     isQuitting = true;
     stopLiveSession();
     wakeWatcher?.stop();
+    if (overlayHideTimer) clearTimeout(overlayHideTimer);
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
     globalShortcut.unregisterAll();
   });
 

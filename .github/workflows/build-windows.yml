@@ -60,9 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v1.0.0"
+          $tag = "v1.1.0"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Electron + Gemini Live)" --notes "Rebuilt on Electron + Gemini Live! Real-time streaming voice, live 1 FPS screen sharing, local Windows wake word ('Hey Sky'), side-by-side window snapping, zero-key local commands, WhatsApp calling, website builder, FFmpeg video editing, and encrypted API key storage."
+            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Electron + Gemini Live + UIA)" --notes "SkyDesk v1.1.0 closes every key gap vs Jiwa while adding extras: DPI-safe Windows UI Automation element clicking with glowing numbered highlight overlay ('left wala', 'right wala'), background window snapping without stealing focus, expanded Hinglish browser commands, OpenRouter :free / DeepSeek / OpenAI fallback brain, Gemini Live goAway auto-reconnect, plus WhatsApp calling, Website Builder, FFmpeg Video Editor, and Haryanvi dialect mode."
           } else {
             gh release upload $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --clobber
           }

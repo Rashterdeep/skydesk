@@ -2,6 +2,7 @@
 
 const { execFile } = require("node:child_process");
 const desktop = require("./desktop-win");
+const uia = require("./uia-win");
 const web = require("./web-builder");
 
 const HIGH_RISK_TOOLS = new Set(["delete_path", "whatsapp_send_message", "whatsapp_call", "run_shell_command"]);
@@ -21,15 +22,42 @@ const FUNCTION_DECLARATIONS = [
   { name: "list_windows", description: "List currently open application windows.", parameters: { type: "OBJECT", properties: {} } },
   {
     name: "arrange_windows",
-    description: "Arrange windows side by side, snap left/right, maximize, minimize, or restore.",
+    description: "Arrange windows side by side, snap left/right, maximize, minimize, or restore. Set keepFocus=true to act in the background without stealing focus.",
     parameters: {
       type: "OBJECT",
       properties: {
         mode: { type: "STRING", enum: ["side_by_side", "left", "right", "maximize", "minimize", "restore"] },
         appA: { type: "STRING", description: "First window name (optional, defaults to active window)." },
         appB: { type: "STRING", description: "Second window name for side_by_side." },
+        keepFocus: { type: "BOOLEAN", description: "Keep current active window focused." },
       },
       required: ["mode"],
+    },
+  },
+  {
+    name: "find_ui_elements",
+    description: "Find visible buttons, links, tabs, or inputs on screen by accessible name (DPI-safe Windows UI Automation) and highlight them.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        query: { type: "STRING", description: "Button/link text to search for." },
+        windowTitle: { type: "STRING", description: "Optional window name." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "click_element_by_name",
+    description: "Hover or click a visible button/link/tab by its exact accessible name. Supports selector ('left wala', 'right wala', '1', '2', 'top', 'bottom').",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        name: { type: "STRING" },
+        selector: { type: "STRING", description: "Optional disambiguator when multiple matches exist." },
+        action: { type: "STRING", enum: ["click", "hover"] },
+        windowTitle: { type: "STRING" },
+      },
+      required: ["name"],
     },
   },
   {
@@ -179,7 +207,7 @@ const FUNCTION_DECLARATIONS = [
   },
 ];
 
-function createToolDispatcher({ settingsStore, requestApproval, captureScreenshot }) {
+function createToolDispatcher({ settingsStore, requestApproval, captureScreenshot, onShowOverlay }) {
   return async function executeTool(name, args = {}) {
     const settings = settingsStore.data;
     if (name === "run_shell_command" && !settings.allowShellCommands) {
@@ -205,6 +233,19 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
         return desktop.listWindows();
       case "arrange_windows":
         return desktop.arrangeWindows(args);
+      case "find_ui_elements": {
+        const res = await uia.findUiElements({ query: args.query, windowTitle: args.windowTitle });
+        if (res.ok && res.elements.length > 0 && onShowOverlay) onShowOverlay(res.elements);
+        return res;
+      }
+      case "click_element_by_name":
+        return uia.clickElementByName({
+          name: args.name,
+          selector: args.selector,
+          action: args.action || "click",
+          windowTitle: args.windowTitle,
+          onMatches: onShowOverlay || null,
+        });
       case "move_mouse":
         return desktop.moveMouse(args.x, args.y);
       case "click_mouse":

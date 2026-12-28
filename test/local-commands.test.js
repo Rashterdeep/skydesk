@@ -14,6 +14,7 @@ test("parses Hindi, Hinglish, Haryanvi, and English zero-key local commands", ()
     mode: "side_by_side",
     appA: "chrome",
     appB: "notepad",
+    keepFocus: false,
   });
   assert.equal(parseLocalCommand("neeche scroll karo").args.direction, "down");
   assert.equal(parseLocalCommand("screenshot lo").tool, "take_screenshot");

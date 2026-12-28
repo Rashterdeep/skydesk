@@ -20,6 +20,10 @@ const DEFAULT_SETTINGS = {
   whatsappContacts: {},
   encryptedGeminiKey: "",
   plainGeminiKeyFallback: "",
+  fallbackProvider: "openrouter",
+  fallbackModel: "meta-llama/llama-3.3-70b-instruct:free",
+  encryptedFallbackKey: "",
+  plainFallbackKeyFallback: "",
 };
 
 function sanitizeSettings(raw = {}) {
@@ -101,8 +105,39 @@ class SettingsStore {
     this._persist();
   }
 
+  getFallbackApiKey() {
+    if (this.data.encryptedFallbackKey && this._canEncrypt()) {
+      try {
+        const buf = Buffer.from(this.data.encryptedFallbackKey, "base64");
+        return this.safeStorage.decryptString(buf).trim();
+      } catch {
+        return "";
+      }
+    }
+    return (this.data.plainFallbackKeyFallback || "").trim();
+  }
+
+  setFallbackApiKey(apiKey) {
+    const clean = String(apiKey || "").trim();
+    if (!clean) {
+      this.data.encryptedFallbackKey = "";
+      this.data.plainFallbackKeyFallback = "";
+      this._persist();
+      return;
+    }
+    if (this._canEncrypt()) {
+      this.data.encryptedFallbackKey = this.safeStorage.encryptString(clean).toString("base64");
+      this.data.plainFallbackKeyFallback = "";
+    } else {
+      this.data.encryptedFallbackKey = "";
+      this.data.plainFallbackKeyFallback = clean;
+    }
+    this._persist();
+  }
+
   getPublicSettings() {
     const apiKey = this.getGeminiApiKey();
+    const fbKey = this.getFallbackApiKey();
     return {
       geminiModel: this.data.geminiModel,
       voiceName: this.data.voiceName,
@@ -119,6 +154,10 @@ class SettingsStore {
       hasGeminiKey: Boolean(apiKey),
       keyEncrypted: Boolean(this.data.encryptedGeminiKey),
       maskedGeminiKey: apiKey ? `${apiKey.slice(0, 6)}••••${apiKey.slice(-4)}` : "",
+      fallbackProvider: this.data.fallbackProvider,
+      fallbackModel: this.data.fallbackModel,
+      hasFallbackKey: Boolean(fbKey),
+      maskedFallbackKey: fbKey ? `${fbKey.slice(0, 5)}••••${fbKey.slice(-4)}` : "",
     };
   }
 
@@ -136,6 +175,8 @@ class SettingsStore {
       "allowShellCommands",
       "projectsDir",
       "whatsappContacts",
+      "fallbackProvider",
+      "fallbackModel",
     ];
     for (const key of allowed) {
       if (patch[key] !== undefined) {
@@ -147,11 +188,13 @@ class SettingsStore {
     }
     if (patch.geminiApiKey !== undefined && String(patch.geminiApiKey).trim() !== "") {
       this.setGeminiApiKey(patch.geminiApiKey);
-      return this.getPublicSettings();
-    }
-    if (patch.clearGeminiKey === true) {
+    } else if (patch.clearGeminiKey === true) {
       this.setGeminiApiKey("");
-      return this.getPublicSettings();
+    }
+    if (patch.fallbackApiKey !== undefined && String(patch.fallbackApiKey).trim() !== "") {
+      this.setFallbackApiKey(patch.fallbackApiKey);
+    } else if (patch.clearFallbackKey === true) {
+      this.setFallbackApiKey("");
     }
     this._persist();
     return this.getPublicSettings();

@@ -311,10 +311,11 @@ Get-Process | Where-Object { $_.MainWindowTitle -ne "" } |
   }
 }
 
-async function arrangeWindows({ mode = "side_by_side", appA = "", appB = "" } = {}) {
+async function arrangeWindows({ mode = "side_by_side", appA = "", appB = "", keepFocus = false } = {}) {
   const safeA = escapePsSingle(appA);
   const safeB = escapePsSingle(appB);
   const safeMode = String(mode).toLowerCase();
+  const restoreFocusFlag = keepFocus ? "$true" : "$false";
   const ps = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
@@ -324,6 +325,7 @@ public class WinMove {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 '@
 function Find-Win($q) {
@@ -332,6 +334,7 @@ function Find-Win($q) {
   if ($p) { return $p.MainWindowHandle }
   return [IntPtr]::Zero
 }
+$prevFg = [WinMove]::GetForegroundWindow()
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $half = [int]($wa.Width / 2)
 $mode = '${escapePsSingle(safeMode)}'
@@ -359,9 +362,17 @@ if ($mode -eq 'side_by_side') {
 } elseif ($mode -eq 'restore') {
   [WinMove]::ShowWindow($hA, 9) | Out-Null
 }
+if (${restoreFocusFlag} -and $prevFg -ne [IntPtr]::Zero -and $mode -ne 'minimize') {
+  Start-Sleep -Milliseconds 30
+  [WinMove]::SetForegroundWindow($prevFg) | Out-Null
+}
+if (${restoreFocusFlag} -and $prevFg -ne [IntPtr]::Zero -and $prevFg -ne $hA) {
+  Start-Sleep -Milliseconds 30
+  [WinMove]::SetForegroundWindow($prevFg) | Out-Null
+}
 `;
   const res = await runPowerShell(ps);
-  return res.ok ? { ok: true, mode: safeMode, appA, appB } : { ok: false, error: res.stderr };
+  return res.ok ? { ok: true, mode: safeMode, appA, appB, keepFocus } : { ok: false, error: res.stderr };
 }
 
 function listFolder(targetPath = "home") {
