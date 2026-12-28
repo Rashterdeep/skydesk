@@ -26,7 +26,7 @@
   "build": {
     "appId": "com.skydesk.desktop",
     "productName": "SkyDesk",
-    "artifactName": "${productName}-Setup-${arch}.${ext}",
+    "artifactName": "${productName}-Portable-${arch}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -57,9 +57,6 @@
       "createStartMenuShortcut": true,
       "shortcutName": "SkyDesk",
       "artifactName": "SkyDesk-Setup-${arch}.${ext}"
-    },
-    "zip": {
-      "artifactName": "SkyDesk-Portable-${arch}.${ext}"
     }
   }
 }
