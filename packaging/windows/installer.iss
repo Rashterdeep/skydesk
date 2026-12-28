@@ -1,6 +1,6 @@
 ; Inno Setup 6 script to produce SkyDesk-Setup-x64.exe for Windows 10/11
 #define MyAppName "SkyDesk"
-#define MyAppVersion "0.2.2"
+#define MyAppVersion "0.2.3"
 #define MyAppPublisher "SkyDesk Open Source"
 #define MyAppExeName "SkyDesk.exe"
 

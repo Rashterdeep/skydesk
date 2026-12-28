@@ -16,6 +16,7 @@ from skydesk.voice.wake import record_utterance
 logger = logging.getLogger("skydesk.voice.pipeline")
 
 StateCallback = Callable[[str], None]  # idle | listening | thinking | speaking | error
+NoticeCallback = Callable[[str], None]  # live status/error message for transcript
 
 
 class VoicePipeline:
@@ -26,10 +27,12 @@ class VoicePipeline:
         settings: Settings,
         agent: AgentOrchestrator,
         on_state: StateCallback | None = None,
+        on_notice: NoticeCallback | None = None,
     ) -> None:
         self.settings = settings
         self.agent = agent
         self.on_state = on_state
+        self.on_notice = on_notice
         self.stt = SpeechToText(settings)
         self.tts = TextToSpeech(settings)
         self._stop_event = threading.Event()
@@ -38,6 +41,10 @@ class VoicePipeline:
     def _set_state(self, state: str) -> None:
         if self.on_state is not None:
             self.on_state(state)
+
+    def _notice(self, message: str) -> None:
+        if self.on_notice is not None:
+            self.on_notice(message)
 
     def cancel(self) -> None:
         """Stop recording or speaking immediately (barge-in)."""
@@ -59,12 +66,20 @@ class VoicePipeline:
                 self._set_state("listening")
                 wav_path = record_utterance(self.settings.voice, stop_event=self._stop_event)
                 if wav_path is None or self._stop_event.is_set():
+                    self._notice("Koi awaaz nahi mili sir — mic check karke dobara boliye.")
                     self._set_state("idle")
                     return
 
                 self._set_state("thinking")
+                stt_name = self.settings.voice.stt_backend
+                if stt_name == "faster-whisper" and not self.settings.llm.gemini_api_key:
+                    self._notice(
+                        f"Transcribing with offline Whisper ({self.settings.voice.whisper_model_size})… "
+                        "First run downloads the model once — please wait."
+                    )
                 transcript = self.stt.transcribe_file(wav_path)
                 if not transcript:
+                    self._notice("Awaaz clear nahi aayi sir — thoda pass bol ke try karein.")
                     self._set_state("idle")
                     return
 
@@ -82,8 +97,9 @@ class VoicePipeline:
                     self._set_state("speaking")
                     self.tts.speak(reply)
                 self._set_state("idle")
-            except Exception:
+            except Exception as exc:
                 logger.exception("Voice turn failed")
+                self._notice(f"Voice error: {exc}")
                 self._set_state("error")
             finally:
                 if wav_path is not None:

@@ -78,6 +78,9 @@ class SkyDeskHUD(QWidget):
             settings=settings,
             agent=agent,
             on_state=lambda st: self.state_changed.emit(st),
+            on_notice=lambda msg: self.transcript_appended.emit(
+                f"<span style='color:#fbbf24;'>ℹ {msg}</span>"
+            ),
         )
 
     def _build_ui(self) -> None:

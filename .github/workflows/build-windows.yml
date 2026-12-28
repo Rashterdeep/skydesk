@@ -83,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v0.2.2"
+          $tag = "v0.2.3"
           if (-not (gh release view $tag 2>$null)) {
             gh release create $tag Output\SkyDesk-Setup-x64.exe Output\SkyDesk-Portable-Win64.zip --title "SkyDesk $tag (Windows)" --notes "Direct one-click Windows downloads: SkyDesk-Setup-x64.exe (installer) and SkyDesk-Portable-Win64.zip (portable app)."
           } else {
