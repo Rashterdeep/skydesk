@@ -52,7 +52,7 @@ def search_files(
     matches: list[str] = []
     skipped_dirs = {".git", "node_modules", "__pycache__", ".venv", "AppData"}
     for entry in base.rglob("*"):
-        if any(part in skipped_dirs for part in entry.parts):
+        if any(part in skipped_dirs for part in entry.relative_to(base).parts):
             continue
         if needle in entry.name.lower():
             matches.append(str(entry))
