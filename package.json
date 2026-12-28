@@ -1,0 +1,65 @@
+{
+  "name": "skydesk",
+  "version": "1.0.0",
+  "description": "Open-source Electron + Gemini Live voice AI desktop assistant for Windows (Hindi, Haryanvi, Hinglish, English)",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "author": "Rashterdeep",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rashterdeep/skydesk.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "icon": "node scripts/generate-icon.js",
+    "build:win": "npm run icon && electron-builder --win --x64",
+    "build:dir": "npm run icon && electron-builder --win --dir"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.skydesk.desktop",
+    "productName": "SkyDesk",
+    "artifactName": "${productName}-Setup-${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SkyDesk",
+      "artifactName": "SkyDesk-Setup-${arch}.${ext}"
+    },
+    "zip": {
+      "artifactName": "SkyDesk-Portable-${arch}.${ext}"
+    }
+  }
+}

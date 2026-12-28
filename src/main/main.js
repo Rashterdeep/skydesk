@@ -1,0 +1,447 @@
+"use strict";
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  desktopCapturer,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  safeStorage,
+  screen,
+} = require("electron");
+
+const { GeminiLiveClient } = require("./gemini-live");
+const { parseLocalCommand } = require("./local-commands");
+const { buildSystemInstruction } = require("./prompts");
+const { SettingsStore } = require("./settings");
+const { FUNCTION_DECLARATIONS, createToolDispatcher } = require("./tools");
+const { WakeWordWatcher } = require("./wake-word");
+
+const ICON_PATH = path.join(__dirname, "..", "..", "assets", "icon.png");
+
+let settingsStore = null;
+let hudWindow = null;
+let settingsWindow = null;
+let tray = null;
+let liveClient = null;
+let wakeWatcher = null;
+let isQuitting = false;
+let approvalCounter = 0;
+const pendingApprovals = new Map();
+
+function emitToHud(payload) {
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    hudWindow.webContents.send("skydesk:event", payload);
+  }
+}
+
+function registerEscapeStop(active) {
+  try {
+    if (active) {
+      globalShortcut.register("Escape", () => {
+        stopLiveSession();
+        emitToHud({ type: "notice", text: "Stopped (Esc)." });
+      });
+    } else {
+      globalShortcut.unregister("Escape");
+    }
+  } catch {
+    // Ignore shortcut registration races.
+  }
+}
+
+function requestApproval(toolName, args) {
+  return new Promise((resolve) => {
+    const id = ++approvalCounter;
+    const timer = setTimeout(() => {
+      pendingApprovals.delete(id);
+      resolve(false);
+    }, 45000);
+    pendingApprovals.set(id, (approved) => {
+      clearTimeout(timer);
+      resolve(Boolean(approved));
+    });
+    if (hudWindow && !hudWindow.isDestroyed()) {
+      hudWindow.show();
+      hudWindow.focus();
+    }
+    emitToHud({ type: "approval", id, tool: toolName, args });
+  });
+}
+
+async function captureScreenJpegBase64(width = 1280, height = 720, quality = 65) {
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width, height },
+  });
+  if (!sources.length) return null;
+  const img = sources[0].thumbnail;
+  if (img.isEmpty()) return null;
+  return img.toJPEG(quality).toString("base64");
+}
+
+async function saveScreenshotPng() {
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: 1920, height: 1080 },
+  });
+  if (!sources.length) return { ok: false, error: "No screen source found." };
+  const dir = path.join(os.homedir(), "Pictures", "SkyDesk");
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const outPath = path.join(dir, `SkyDesk_${stamp}.png`);
+  fs.writeFileSync(outPath, sources[0].thumbnail.toPNG());
+  return { ok: true, path: outPath };
+}
+
+const toolDispatcher = () =>
+  createToolDispatcher({
+    settingsStore,
+    requestApproval,
+    captureScreenshot: saveScreenshotPng,
+  });
+
+function stopLiveSession() {
+  registerEscapeStop(false);
+  if (liveClient) {
+    liveClient.disconnect();
+    liveClient = null;
+  }
+  emitToHud({ type: "session", active: false });
+  emitToHud({ type: "state", state: "idle" });
+}
+
+function startLiveSession() {
+  const apiKey = settingsStore.getGeminiApiKey();
+  if (!apiKey) {
+    emitToHud({
+      type: "error",
+      text: "Gemini API key missing — open Settings to add your key (local commands still work free!).",
+    });
+    return { ok: false, error: "missing_key" };
+  }
+
+  stopLiveSession();
+  const s = settingsStore.data;
+  const client = new GeminiLiveClient({
+    apiKey,
+    model: s.geminiModel || "gemini-live-1",
+    voiceName: s.voiceName || "Puck",
+    systemInstruction: buildSystemInstruction(s),
+    functionDeclarations: FUNCTION_DECLARATIONS,
+    onToolCall: toolDispatcher(),
+  });
+
+  client.on("state", (state) => emitToHud({ type: "state", state }));
+  client.on("ready", () => {
+    registerEscapeStop(true);
+    emitToHud({ type: "session", active: true });
+    emitToHud({ type: "notice", text: `Live connected (${s.geminiModel}) — bolna shuru karein sir!` });
+  });
+  client.on("inputTranscript", (text) => emitToHud({ type: "inputTranscript", text }));
+  client.on("outputTranscript", (text) => emitToHud({ type: "outputTranscript", text }));
+  client.on("audio", (chunk) => emitToHud({ type: "audio", data: chunk.data, mimeType: chunk.mimeType }));
+  client.on("interrupted", () => emitToHud({ type: "interrupted" }));
+  client.on("turnComplete", () => emitToHud({ type: "turnComplete" }));
+  client.on("toolStart", (info) => emitToHud({ type: "toolStart", ...info }));
+  client.on("toolDone", (info) => emitToHud({ type: "toolDone", ...info }));
+  client.on("goAway", () => emitToHud({ type: "notice", text: "Session refreshing soon — tap Live to continue." }));
+  client.on("error", (err) => {
+    emitToHud({ type: "error", text: `Gemini Live error: ${err.message || String(err)}` });
+  });
+  client.on("close", ({ code, reason, closedByUser }) => {
+    if (liveClient === client) {
+      liveClient = null;
+      registerEscapeStop(false);
+      emitToHud({ type: "session", active: false });
+      if (!closedByUser && code && code !== 1000) {
+        emitToHud({ type: "error", text: `Live closed (code ${code}): ${reason || "Check API key or model name in Settings."}` });
+      }
+    }
+  });
+
+  liveClient = client;
+  client.connect();
+  return { ok: true };
+}
+
+function positionHud() {
+  if (!hudWindow) return;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const [w, h] = hudWindow.getSize();
+  hudWindow.setPosition(
+    Math.round(wa.x + wa.width - w - 24),
+    Math.round(wa.y + wa.height - h - 24)
+  );
+}
+
+function createHudWindow() {
+  hudWindow = new BrowserWindow({
+    width: 410,
+    height: 510,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    hasShadow: false,
+    icon: ICON_PATH,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  hudWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  positionHud();
+
+  hudWindow.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      hudWindow.hide();
+    }
+  });
+}
+
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+  settingsWindow = new BrowserWindow({
+    width: 540,
+    height: 680,
+    minWidth: 480,
+    minHeight: 560,
+    title: "SkyDesk Settings",
+    backgroundColor: "#0b1120",
+    autoHideMenuBar: true,
+    icon: ICON_PATH,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  settingsWindow.loadFile(path.join(__dirname, "..", "renderer", "settings.html"));
+  settingsWindow.on("closed", () => {
+    settingsWindow = null;
+  });
+}
+
+function createTray() {
+  const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
+  tray = new Tray(icon);
+  tray.setToolTip("SkyDesk — Gemini Live Voice AI");
+  const menu = Menu.buildFromTemplate([
+    { label: "Show / Hide SkyDesk (Ctrl+Space)", click: () => toggleHud() },
+    { label: "Start Live Voice", click: () => { hudWindow?.show(); startLiveSession(); } },
+    { label: "Stop Live Voice (Esc)", click: () => stopLiveSession() },
+    { type: "separator" },
+    { label: "Settings", click: () => openSettingsWindow() },
+    { type: "separator" },
+    { label: "Quit SkyDesk", click: () => { isQuitting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on("click", () => toggleHud());
+}
+
+function toggleHud() {
+  if (!hudWindow) return;
+  if (hudWindow.isVisible()) hudWindow.hide();
+  else {
+    hudWindow.show();
+    hudWindow.focus();
+  }
+}
+
+function syncWakeWord() {
+  if (wakeWatcher) {
+    wakeWatcher.stop();
+    wakeWatcher = null;
+  }
+  if (!settingsStore.data.wakeWordEnabled) return;
+  wakeWatcher = new WakeWordWatcher(
+    settingsStore.data.wakePhrase || "hey sky",
+    () => {
+      if (hudWindow && !hudWindow.isDestroyed()) {
+        hudWindow.show();
+        hudWindow.focus();
+      }
+      if (!liveClient) {
+        startLiveSession();
+        emitToHud({ type: "wakeAutoStart" });
+      }
+    },
+    (status) => emitToHud({ type: status.ok ? "notice" : "error", text: status.message })
+  );
+  wakeWatcher.start();
+}
+
+function registerToggleShortcut() {
+  globalShortcut.unregisterAll();
+  const combo = settingsStore.data.toggleHotkey || "CommandOrControl+Space";
+  try {
+    globalShortcut.register(combo, () => toggleHud());
+  } catch {
+    // Fallback if OS reserves shortcut.
+    try {
+      globalShortcut.register("CommandOrControl+Alt+Space", () => toggleHud());
+    } catch {
+      // Ignore.
+    }
+  }
+}
+
+function wireIpc() {
+  ipcMain.handle("live:start", () => startLiveSession());
+  ipcMain.handle("live:stop", () => {
+    stopLiveSession();
+    return { ok: true };
+  });
+  ipcMain.on("live:audio", (_evt, base64Pcm16k) => {
+    liveClient?.sendAudioChunk(base64Pcm16k);
+  });
+  ipcMain.on("live:video", (_evt, base64Jpeg) => {
+    liveClient?.sendVideoFrame(base64Jpeg);
+  });
+  ipcMain.handle("live:text", async (_evt, text) => {
+    const clean = String(text || "").trim();
+    if (!clean) return { ok: false };
+
+    // Instant zero-key local command execution (<100ms) when Live isn't active or matches directly.
+    const local = parseLocalCommand(clean);
+    if (local && !liveClient) {
+      const exec = toolDispatcher();
+      emitToHud({ type: "inputTranscript", text: clean });
+      emitToHud({ type: "toolStart", name: local.tool, args: local.args });
+      const res = await exec(local.tool, local.args);
+      emitToHud({ type: "toolDone", name: local.tool, result: res });
+      emitToHud({ type: "outputTranscript", text: res.ok ? local.reply : `Error: ${res.error}` });
+      return { ok: res.ok, local: true, result: res };
+    }
+
+    if (liveClient && liveClient.ready) {
+      emitToHud({ type: "inputTranscript", text: clean });
+      liveClient.sendText(clean);
+      return { ok: true, live: true };
+    }
+
+    return {
+      ok: false,
+      error: "Live session off — tap 'Go Live' (add Gemini key in Settings) or try local commands like 'PC khol de' / 'Chrome kholo'.",
+    };
+  });
+
+  ipcMain.handle("screen:frame", async () => captureScreenJpegBase64());
+  ipcMain.handle("screen:save", async () => saveScreenshotPng());
+
+  ipcMain.on("approval:reply", (_evt, { id, approved }) => {
+    const fn = pendingApprovals.get(id);
+    if (fn) {
+      pendingApprovals.delete(id);
+      fn(approved);
+    }
+  });
+
+  ipcMain.on("ui:openSettings", () => openSettingsWindow());
+  ipcMain.on("ui:hideHud", () => hudWindow?.hide());
+  ipcMain.on("ui:quit", () => {
+    isQuitting = true;
+    app.quit();
+  });
+
+  ipcMain.handle("settings:get", () => settingsStore.getPublicSettings());
+  ipcMain.handle("settings:save", (_evt, patch) => {
+    const updated = settingsStore.update(patch);
+    registerToggleShortcut();
+    syncWakeWord();
+    emitToHud({ type: "settingsUpdated", settings: updated });
+    return updated;
+  });
+  ipcMain.handle("settings:testKey", (_evt, { apiKey, model }) => {
+    return new Promise((resolve) => {
+      const key = String(apiKey || "").trim() || settingsStore.getGeminiApiKey();
+      if (!key) return resolve({ ok: false, message: "No Gemini API key provided." });
+      const testClient = new GeminiLiveClient({
+        apiKey: key,
+        model: model || settingsStore.data.geminiModel || "gemini-live-1",
+        voiceName: settingsStore.data.voiceName || "Puck",
+        systemInstruction: "Test connection.",
+      });
+      const timer = setTimeout(() => {
+        testClient.disconnect();
+        resolve({ ok: false, message: "Timed out connecting to Gemini Live." });
+      }, 9000);
+      testClient.once("ready", () => {
+        clearTimeout(timer);
+        testClient.disconnect();
+        resolve({ ok: true, message: "Connected to Gemini Live successfully!" });
+      });
+      testClient.once("error", (err) => {
+        clearTimeout(timer);
+        testClient.disconnect();
+        resolve({ ok: false, message: err.message || "Connection failed." });
+      });
+      testClient.once("close", ({ code, reason }) => {
+        clearTimeout(timer);
+        if (code && code !== 1000) {
+          resolve({ ok: false, message: `Closed (${code}): ${reason || "Check API key or model."}` });
+        }
+      });
+      try {
+        testClient.connect();
+      } catch (err) {
+        clearTimeout(timer);
+        resolve({ ok: false, message: err.message });
+      }
+    });
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (hudWindow) {
+      hudWindow.show();
+      hudWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    settingsStore = new SettingsStore(app.getPath("userData"), safeStorage);
+
+    // Grant microphone access to our local renderer.
+    const ses = require("electron").session.defaultSession;
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(permission === "media" || permission === "display-capture");
+    });
+
+    wireIpc();
+    createHudWindow();
+    createTray();
+    registerToggleShortcut();
+    syncWakeWord();
+  });
+
+  app.on("before-quit", () => {
+    isQuitting = true;
+    stopLiveSession();
+    wakeWatcher?.stop();
+    globalShortcut.unregisterAll();
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin" && isQuitting) app.quit();
+  });
+}

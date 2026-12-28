@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkyDesk Settings</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <h1>SkyDesk Settings</h1>
+        <p class="subtitle">Electron + Gemini Live · API key encrypted locally by Windows</p>
+      </div>
+      <span class="enc-badge" id="keyBadge">No Key</span>
+    </header>
+
+    <main class="content">
+      <section class="card">
+        <h2>Gemini Live Connection</h2>
+        <label class="field">
+          <span>Gemini API Key (Google AI Studio)</span>
+          <input type="password" id="geminiApiKey" placeholder="Paste AIza… key (leave blank to keep saved key)" />
+        </label>
+        <div class="row-actions">
+          <button type="button" class="btn-secondary" id="testKeyBtn">Test Connection</button>
+          <button type="button" class="btn-ghost" id="clearKeyBtn">Clear Key</button>
+          <span class="status-inline" id="testStatus"></span>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Gemini Live Model</span>
+            <select id="geminiModel">
+              <option value="gemini-live-1">gemini-live-1 (Recommended, Free + Paid)</option>
+              <option value="gemini-3.8-live">gemini-3.8-live (Stable)</option>
+              <option value="gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-native-audio-preview</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Voice Actor</span>
+            <select id="voiceName">
+              <option value="Puck">Puck (Energetic & Warm)</option>
+              <option value="Charon">Charon (Deep & Calm)</option>
+              <option value="Kore">Kore (Clear Female)</option>
+              <option value="Fenrir">Fenrir (Strong Male)</option>
+              <option value="Aoede">Aoede (Friendly Female)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Language &amp; Wake Word</h2>
+        <div class="grid-2">
+          <label class="field">
+            <span>Language / Dialect</span>
+            <select id="languageMode">
+              <option value="hinglish">Hinglish (Ji sir / Ho gaya sir)</option>
+              <option value="haryanvi">Haryanvi + Hinglish</option>
+              <option value="hindi">Hindi</option>
+              <option value="english">English</option>
+              <option value="auto">Auto-detect</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Call Me</span>
+            <input type="text" id="honorific" placeholder="sir" />
+          </label>
+        </div>
+
+        <label class="toggle">
+          <input type="checkbox" id="wakeWordEnabled" />
+          <span>Enable local wake word (Windows Speech Recognition — zero cloud audio until woken)</span>
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Wake Phrase</span>
+            <input type="text" id="wakePhrase" placeholder="hey sky" />
+          </label>
+          <label class="field">
+            <span>Toggle Hotkey</span>
+            <input type="text" id="toggleHotkey" placeholder="CommandOrControl+Space" />
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Microphone Test (stays on device)</h2>
+        <div class="mic-row">
+          <button type="button" class="btn-secondary" id="micTestBtn">Test Microphone (5s)</button>
+          <div class="meter"><div class="meter-fill" id="meterFill"></div></div>
+          <span class="status-inline" id="micStatus">Idle</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Projects &amp; Safety Guardrails</h2>
+        <label class="field">
+          <span>Website Projects Folder</span>
+          <input type="text" id="projectsDir" />
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="confirmHighRisk" />
+          <span>Ask approval before deleting files, WhatsApp calls/messages, or shell commands</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="allowShellCommands" />
+          <span>Allow shell commands (power users only)</span>
+        </label>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <span class="status-inline" id="saveStatus"></span>
+      <button type="button" class="btn-primary" id="saveBtn">Save Settings</button>
+    </footer>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>
