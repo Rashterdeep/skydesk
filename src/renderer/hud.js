@@ -21,6 +21,9 @@ const el = {
   liveBtn: document.getElementById("liveBtn"),
   screenBtn: document.getElementById("screenBtn"),
   cursorBtn: document.getElementById("cursorBtn"),
+  voiceReplyBtn: document.getElementById("voiceReplyBtn"),
+  voiceOnIcon: document.getElementById("voiceOnIcon"),
+  voiceOffIcon: document.getElementById("voiceOffIcon"),
   expandBtn: document.getElementById("expandBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
 };
@@ -29,6 +32,7 @@ let isLive = false;
 let isSharingScreen = false;
 let isExpanded = false;
 let aiCursorEnabled = true;
+let voiceReplyEnabled = true;
 let screenTimer = null;
 let micStream = null;
 let micCtx = null;
@@ -235,12 +239,34 @@ el.screenBtn.addEventListener("click", () => toggleScreenShare());
 el.expandBtn.addEventListener("click", () => setExpanded(!isExpanded));
 el.settingsBtn.addEventListener("click", () => api.openSettings());
 
+function applyVoiceReplyUi() {
+  el.voiceOnIcon.classList.toggle("hidden", !voiceReplyEnabled);
+  el.voiceOffIcon.classList.toggle("hidden", voiceReplyEnabled);
+  el.voiceReplyBtn.classList.toggle("active-subtle", voiceReplyEnabled);
+  el.voiceReplyBtn.classList.toggle("muted-on", !voiceReplyEnabled);
+  el.voiceReplyBtn.title = voiceReplyEnabled
+    ? "Voice reply ON — click to mute (text only)"
+    : "Voice reply OFF (text only) — click to unmute";
+}
+
 el.cursorBtn.addEventListener("click", async () => {
   aiCursorEnabled = !aiCursorEnabled;
   el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
   await api.saveSettings({ aiCursorEnabled });
   if (isExpanded) {
     addMessage("notice", aiCursorEnabled ? "AI Cursor ON" : "AI Cursor OFF");
+  }
+});
+
+el.voiceReplyBtn.addEventListener("click", async () => {
+  voiceReplyEnabled = !voiceReplyEnabled;
+  applyVoiceReplyUi();
+  if (!voiceReplyEnabled) {
+    player.interrupt();
+  }
+  await api.saveSettings({ voiceReplyEnabled });
+  if (isExpanded) {
+    addMessage("notice", voiceReplyEnabled ? "Voice reply ON" : "Voice reply OFF (text only)");
   }
 });
 
@@ -303,7 +329,7 @@ api.onEvent((evt) => {
       setState(evt.state);
       break;
     case "audio":
-      player.enqueueBase64(evt.data);
+      if (voiceReplyEnabled) player.enqueueBase64(evt.data);
       break;
     case "interrupted":
       player.interrupt();
@@ -350,6 +376,11 @@ api.onEvent((evt) => {
         aiCursorEnabled = evt.settings.aiCursorEnabled;
         el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
       }
+      if (typeof evt.settings?.voiceReplyEnabled === "boolean") {
+        voiceReplyEnabled = evt.settings.voiceReplyEnabled;
+        applyVoiceReplyUi();
+        if (!voiceReplyEnabled) player.interrupt();
+      }
       break;
   }
 });
@@ -359,5 +390,9 @@ api.getSettings().then((s) => {
   if (typeof s?.aiCursorEnabled === "boolean") {
     aiCursorEnabled = s.aiCursorEnabled;
     el.cursorBtn.classList.toggle("active-subtle", aiCursorEnabled);
+  }
+  if (typeof s?.voiceReplyEnabled === "boolean") {
+    voiceReplyEnabled = s.voiceReplyEnabled;
+    applyVoiceReplyUi();
   }
 });

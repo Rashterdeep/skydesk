@@ -40,6 +40,14 @@ function parseLocalCommand(rawText, routines = null) {
     return null;
   }
 
+  // Toggle voice output ON / OFF
+  if (/^(mute|voice off|mute voice|chup ho jao|chup|awaaz band|awaaz band karo|bolna band karo|bolna band|silent mode)$/.test(lower)) {
+    return { tool: "set_voice_reply", args: { enabled: false }, reply: "Thik hai sir, awaaz band kar di (ab sirf text reply)." };
+  }
+  if (/^(unmute|voice on|unmute voice|awaaz chalu|awaaz chalu karo|bolna chalu karo|bolna chalu|speak again)$/.test(lower)) {
+    return { tool: "set_voice_reply", args: { enabled: true }, reply: "Ji sir, awaaz chalu kar di." };
+  }
+
   // Exact match for saved user routine (e.g. "Work mode")
   if (routines && typeof routines.getRoutine === "function") {
     const routine = routines.getRoutine(lower);

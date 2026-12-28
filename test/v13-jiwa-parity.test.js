@@ -113,4 +113,7 @@ test("ReminderScheduler, Hindi Wikipedia detection, and v1.3 local commands", as
   assert.equal(parseLocalCommand("remind me in 10 minutes to stretch").tool, "schedule_reminder");
   assert.equal(parseLocalCommand("10 minute baad yaad dilana chai").tool, "schedule_reminder");
   assert.equal(parseLocalCommand("where is the delete key?"), null);
+  assert.equal(parseLocalCommand("awaaz band karo").tool, "set_voice_reply");
+  assert.equal(parseLocalCommand("chup ho jao").args.enabled, false);
+  assert.equal(parseLocalCommand("unmute").args.enabled, true);
 });

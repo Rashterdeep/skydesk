@@ -358,6 +358,11 @@ html, body {
   background: rgba(16, 185, 129, 0.22);
 }
 
+.act-btn.muted-on {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.16);
+}
+
 .act-btn.rotated svg {
   transform: rotate(180deg);
 }

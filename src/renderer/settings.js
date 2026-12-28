@@ -8,6 +8,7 @@ const ids = [
   "voiceName",
   "languageMode",
   "honorific",
+  "voiceReplyEnabled",
   "wakeWordEnabled",
   "wakePhrase",
   "toggleHotkey",
@@ -41,6 +42,7 @@ async function load() {
   els.voiceName.value = s.voiceName || "Puck";
   els.languageMode.value = s.languageMode || "hinglish";
   els.honorific.value = s.honorific || "sir";
+  els.voiceReplyEnabled.checked = s.voiceReplyEnabled !== false;
   els.wakeWordEnabled.checked = Boolean(s.wakeWordEnabled);
   els.wakePhrase.value = s.wakePhrase || "hey sky";
   els.toggleHotkey.value = s.toggleHotkey || "CommandOrControl+Space";
@@ -58,6 +60,7 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
     voiceName: els.voiceName.value,
     languageMode: els.languageMode.value,
     honorific: els.honorific.value.trim() || "sir",
+    voiceReplyEnabled: els.voiceReplyEnabled.checked,
     wakeWordEnabled: els.wakeWordEnabled.checked,
     wakePhrase: els.wakePhrase.value.trim() || "hey sky",
     toggleHotkey: els.toggleHotkey.value.trim() || "CommandOrControl+Space",

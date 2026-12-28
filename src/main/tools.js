@@ -11,6 +11,11 @@ const HIGH_RISK_TOOLS = new Set(["delete_path", "whatsapp_send_message", "whatsa
 const FUNCTION_DECLARATIONS = [
   { name: "open_this_pc", description: "Open This PC / File Explorer.", parameters: { type: "OBJECT", properties: {} } },
   {
+    name: "set_voice_reply",
+    description: "Turn SkyDesk spoken voice replies ON or OFF (silent text-only mode when false).",
+    parameters: { type: "OBJECT", properties: { enabled: { type: "BOOLEAN" } }, required: ["enabled"] },
+  },
+  {
     name: "launch_app",
     description: "Open any desktop app (Chrome, Notepad, VS Code, Calculator, WhatsApp, Spotify, Terminal, Settings).",
     parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" } }, required: ["app_name"] },
@@ -274,6 +279,7 @@ function createToolDispatcher({
   captureScreenshot,
   onShowOverlay,
   onCursor,
+  onSettingsUpdated,
 }) {
   return async function executeTool(name, args = {}) {
     const settings = settingsStore.data;
@@ -289,6 +295,11 @@ function createToolDispatcher({
     switch (name) {
       case "instant_answer":
         return { ok: true, answer: args.answer };
+      case "set_voice_reply": {
+        const updated = settingsStore.update({ voiceReplyEnabled: Boolean(args.enabled) });
+        if (onSettingsUpdated) onSettingsUpdated(updated);
+        return { ok: true, voiceReplyEnabled: updated.voiceReplyEnabled };
+      }
       case "open_this_pc":
         return desktop.openThisPc();
       case "launch_app":

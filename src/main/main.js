@@ -182,6 +182,7 @@ const toolDispatcher = () =>
     captureScreenshot: saveScreenshotPng,
     onShowOverlay: showTargetOverlay,
     onCursor: showCursorOverlay,
+    onSettingsUpdated: (updated) => emitToHud({ type: "settingsUpdated", settings: updated }),
   });
 
 function stopLiveSession(clearResume = true) {
