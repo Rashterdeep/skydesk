@@ -65,7 +65,7 @@ function runPowerShell(script, timeoutMs = 15000) {
     const encoded = Buffer.from(script, "utf16le").toString("base64");
     execFile(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      ["-STA", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
       { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {

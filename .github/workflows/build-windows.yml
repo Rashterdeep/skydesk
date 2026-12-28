@@ -60,9 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v1.2.0"
+          $tag = "v1.2.1"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Floating Pill UI + AI Cursor)" --notes "Modern zero-lag 60fps floating Dynamic Island / Spotlight pill (Ctrl+Space summons & focuses instantly), sleek Settings with pill toggle switches, and a glowing SkyDesk AI Cursor overlay with smooth eased cursor glide, action labels, and click ripples!"
+            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Voice Mic + Windows Control Fix)" --notes "Critical Windows fixes: AudioWorklet silent destination sink + resume() + ScriptProcessor fallback for app.asar, Electron permissionCheckHandler, PowerShell -STA flag for Set-Clipboard/SendKeys/UIAutomation, System.Drawing & UIAutomationTypes assemblies, and debug.log diagnostics."
           } else {
             gh release upload $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --clobber
           }

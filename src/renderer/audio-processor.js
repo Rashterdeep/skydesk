@@ -16,10 +16,12 @@ class Pcm16kProcessor extends AudioWorkletProcessor {
     const channel = input[0];
 
     let sumSq = 0;
+    let readCount = 0;
     while (this.readPos < channel.length) {
       const idx = Math.floor(this.readPos);
       const s = Math.max(-1, Math.min(1, channel[idx]));
       sumSq += s * s;
+      readCount++;
       const int16 = s < 0 ? s * 0x8000 : s * 0x7fff;
       this.buffer.push(int16);
       this.sampleCount++;
@@ -30,7 +32,7 @@ class Pcm16kProcessor extends AudioWorkletProcessor {
     if (this.sampleCount >= this.chunkSamples) {
       const out = new Int16Array(this.sampleCount);
       for (let i = 0; i < this.sampleCount; i++) out[i] = this.buffer[i];
-      const rms = Math.sqrt(sumSq / Math.max(1, channel.length));
+      const rms = Math.sqrt(sumSq / Math.max(1, readCount));
       this.port.postMessage({ pcm: out.buffer, rms }, [out.buffer]);
       this.buffer = [];
       this.sampleCount = 0;

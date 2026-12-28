@@ -190,9 +190,20 @@ function stopLiveSession() {
   emitToHud({ type: "state", state: "idle" });
 }
 
+function debugLog(line) {
+  try {
+    const dir = app.getPath("userData");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "debug.log"), `${new Date().toISOString()} | ${line}\n`, "utf8");
+  } catch {
+    // Ignore log errors.
+  }
+}
+
 function startLiveSession() {
   const apiKey = settingsStore.getGeminiApiKey();
   if (!apiKey) {
+    debugLog("startLiveSession: missing API key");
     emitToHud({
       type: "error",
       text: "Gemini API key missing — open Settings to add your key (local commands + fallback API still work!).",
@@ -202,6 +213,7 @@ function startLiveSession() {
 
   stopLiveSession();
   const s = settingsStore.data;
+  debugLog(`startLiveSession: model=${s.geminiModel} voice=${s.voiceName}`);
   const client = new GeminiLiveClient({
     apiKey,
     model: s.geminiModel || "gemini-live-1",
@@ -213,6 +225,7 @@ function startLiveSession() {
 
   client.on("state", (state) => emitToHud({ type: "state", state }));
   client.on("ready", () => {
+    debugLog("Live session READY");
     registerEscapeStop(true);
     emitToHud({ type: "session", active: true });
     emitToHud({ type: "notice", text: `Live connected (${s.geminiModel}) — bolna shuru karein sir!` });
@@ -222,9 +235,16 @@ function startLiveSession() {
   client.on("audio", (chunk) => emitToHud({ type: "audio", data: chunk.data, mimeType: chunk.mimeType }));
   client.on("interrupted", () => emitToHud({ type: "interrupted" }));
   client.on("turnComplete", () => emitToHud({ type: "turnComplete" }));
-  client.on("toolStart", (info) => emitToHud({ type: "toolStart", ...info }));
-  client.on("toolDone", (info) => emitToHud({ type: "toolDone", ...info }));
+  client.on("toolStart", (info) => {
+    debugLog(`toolStart: ${info.name} ${JSON.stringify(info.args)}`);
+    emitToHud({ type: "toolStart", ...info });
+  });
+  client.on("toolDone", (info) => {
+    debugLog(`toolDone: ${info.name} ok=${info.result?.ok} err=${info.result?.error || ""}`);
+    emitToHud({ type: "toolDone", ...info });
+  });
   client.on("goAway", () => {
+    debugLog("Live goAway received — reconnecting");
     emitToHud({ type: "notice", text: "Session expiring — auto-reconnecting Gemini Live…" });
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(() => {
@@ -235,9 +255,11 @@ function startLiveSession() {
     }, 600);
   });
   client.on("error", (err) => {
+    debugLog(`Live ERROR: ${err.message || String(err)}`);
     emitToHud({ type: "error", text: `Gemini Live error: ${err.message || String(err)}` });
   });
   client.on("close", ({ code, reason, closedByUser }) => {
+    debugLog(`Live CLOSE: code=${code} reason=${reason} byUser=${closedByUser}`);
     if (liveClient === client) {
       liveClient = null;
       registerEscapeStop(false);

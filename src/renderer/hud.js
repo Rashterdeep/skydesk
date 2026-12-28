@@ -91,8 +91,27 @@ function arrayBufferToBase64(buf) {
   return btoa(binary);
 }
 
+let micGain = null;
+let micChunkCount = 0;
+
+function handlePcmChunk(pcmBuffer, rms) {
+  const now = performance.now();
+  if (now - lastRmsUpdate > 50) {
+    lastRmsUpdate = now;
+    const scale = 1 + Math.min(0.55, rms * 5.5);
+    const opacity = Math.min(0.9, 0.3 + rms * 4);
+    el.orbRing.style.transform = `scale(${scale.toFixed(2)})`;
+    el.orbRing.style.opacity = opacity.toFixed(2);
+  }
+  if (isLive) {
+    micChunkCount++;
+    api.sendAudio(arrayBufferToBase64(pcmBuffer));
+  }
+}
+
 async function startMic() {
   if (micStream) return;
+  micChunkCount = 0;
   micStream = await navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
@@ -103,29 +122,54 @@ async function startMic() {
   });
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   micCtx = new AudioCtx();
-  await micCtx.audioWorklet.addModule("audio-processor.js");
+  if (micCtx.state === "suspended") {
+    await micCtx.resume().catch(() => {});
+  }
   const source = micCtx.createMediaStreamSource(micStream);
-  micNode = new AudioWorkletNode(micCtx, "pcm-16k-processor");
-  micNode.port.onmessage = (evt) => {
-    const { pcm, rms } = evt.data;
-    const now = performance.now();
-    // Throttle visual halo updates to ~20fps so the UI stays silky and zero-lag.
-    if (now - lastRmsUpdate > 50) {
-      lastRmsUpdate = now;
-      const scale = 1 + Math.min(0.55, rms * 5.5);
-      const opacity = Math.min(0.9, 0.3 + rms * 4);
-      el.orbRing.style.transform = `scale(${scale.toFixed(2)})`;
-      el.orbRing.style.opacity = opacity.toFixed(2);
-    }
-    if (isLive) {
-      api.sendAudio(arrayBufferToBase64(pcm));
-    }
-  };
-  source.connect(micNode);
+  // Silent sink keeps Chromium/Electron pulling audio frames without echoing mic to speakers.
+  micGain = micCtx.createGain();
+  micGain.gain.value = 0;
+  micGain.connect(micCtx.destination);
+
+  try {
+    await micCtx.audioWorklet.addModule("audio-processor.js");
+    micNode = new AudioWorkletNode(micCtx, "pcm-16k-processor");
+    micNode.port.onmessage = (evt) => handlePcmChunk(evt.data.pcm, evt.data.rms);
+    source.connect(micNode);
+    micNode.connect(micGain);
+  } catch {
+    // Fallback for packaged file:// / app.asar environments where AudioWorklet loading fails.
+    const ratio = micCtx.sampleRate / 16000;
+    let buf = [];
+    let readPos = 0;
+    const proc = micCtx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = (evt) => {
+      const ch = evt.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      let count = 0;
+      while (readPos < ch.length) {
+        const s = Math.max(-1, Math.min(1, ch[Math.floor(readPos)]));
+        sumSq += s * s;
+        count++;
+        buf.push(s < 0 ? s * 0x8000 : s * 0x7fff);
+        readPos += ratio;
+      }
+      readPos -= ch.length;
+      if (buf.length >= 1600) {
+        const out = new Int16Array(buf);
+        buf = [];
+        handlePcmChunk(out.buffer, Math.sqrt(sumSq / Math.max(1, count)));
+      }
+    };
+    source.connect(proc);
+    proc.connect(micGain);
+    micNode = proc;
+  }
 }
 
 function stopMic() {
   if (micNode) { micNode.disconnect(); micNode = null; }
+  if (micGain) { micGain.disconnect(); micGain = null; }
   if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   el.orbRing.style.transform = "scale(1)";

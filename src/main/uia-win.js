@@ -221,6 +221,7 @@ Start-Sleep -Milliseconds 35
 
   const ps = `
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int i);' -Name SkyDeskUiaMouse -Namespace SkyDesk
 ${glideSteps}
 ${clickPart}
