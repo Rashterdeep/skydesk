@@ -498,6 +498,50 @@ if ($btn) {
   };
 }
 
+let lastWindowArrangement = null;
+
+async function closeWindow(appName = "") {
+  const safeQ = escapePsSingle(appName);
+  const ps = `
+$q = '${safeQ}'
+if (-not $q -or $q -eq 'active') {
+  Add-Type -AssemblyName System.Windows.Forms
+  [System.Windows.Forms.SendKeys]::SendWait('%{F4}')
+  Write-Output 'CLOSED_ACTIVE'
+  exit 0
+}
+$p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$q*" -or $_.MainWindowTitle -like "*$q*") } | Select-Object -First 1
+if (-not $p) { throw "Window not found: $q" }
+$p.CloseMainWindow() | Out-Null
+Write-Output ('CLOSED:' + $p.ProcessName)
+`;
+  const res = await runPowerShell(ps);
+  return res.ok ? { ok: true, closed: appName || "active" } : { ok: false, error: res.stderr };
+}
+
+async function swapWindows(appA = "", appB = "") {
+  const a = appA || lastWindowArrangement?.appA || "";
+  const b = appB || lastWindowArrangement?.appB || "";
+  if (!a || !b) {
+    return { ok: false, error: "Need two window names to swap (or arrange them side by side first)." };
+  }
+  // Swap left and right!
+  const prev = { mode: "side_by_side", appA: a, appB: b };
+  const res = await arrangeWindows({ mode: "side_by_side", appA: b, appB: a });
+  if (res.ok) lastWindowArrangement = prev;
+  return res.ok ? { ok: true, swapped: [a, b] } : res;
+}
+
+async function undoLayout() {
+  if (!lastWindowArrangement) {
+    return { ok: false, error: "No previous window layout to undo." };
+  }
+  const prev = lastWindowArrangement;
+  lastWindowArrangement = null;
+  const res = await arrangeWindows(prev);
+  return res.ok ? { ok: true, restored: prev } : res;
+}
+
 module.exports = {
   IS_WIN,
   resolveUserPath,
@@ -515,6 +559,10 @@ module.exports = {
   pressHotkey,
   listWindows,
   arrangeWindows,
+  closeWindow,
+  swapWindows,
+  undoLayout,
+  setLastLayout: (layout) => { lastWindowArrangement = layout; },
   listFolder,
   readFile,
   writeFile,

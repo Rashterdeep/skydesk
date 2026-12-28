@@ -7,6 +7,7 @@ const {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   desktopCapturer,
   globalShortcut,
@@ -19,7 +20,9 @@ const {
 const { runFallbackChatTurn } = require("./fallback-agent");
 const { GeminiLiveClient } = require("./gemini-live");
 const { parseLocalCommand } = require("./local-commands");
+const { MemoryStore } = require("./memory");
 const { buildSystemInstruction } = require("./prompts");
+const { ReminderScheduler } = require("./scheduler");
 const { SettingsStore } = require("./settings");
 const { FUNCTION_DECLARATIONS, createToolDispatcher } = require("./tools");
 const { WakeWordWatcher } = require("./wake-word");
@@ -27,6 +30,9 @@ const { WakeWordWatcher } = require("./wake-word");
 const ICON_PATH = path.join(__dirname, "..", "..", "assets", "icon.png");
 
 let settingsStore = null;
+let memoryStore = null;
+let scheduler = null;
+let lastResumeHandle = null;
 let hudWindow = null;
 let settingsWindow = null;
 let overlayWindow = null;
@@ -170,17 +176,20 @@ async function saveScreenshotPng() {
 const toolDispatcher = () =>
   createToolDispatcher({
     settingsStore,
+    memoryStore,
+    scheduler,
     requestApproval,
     captureScreenshot: saveScreenshotPng,
     onShowOverlay: showTargetOverlay,
     onCursor: showCursorOverlay,
   });
 
-function stopLiveSession() {
+function stopLiveSession(clearResume = true) {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+  if (clearResume) lastResumeHandle = null;
   registerEscapeStop(false);
   if (liveClient) {
     liveClient.disconnect();
@@ -200,7 +209,7 @@ function debugLog(line) {
   }
 }
 
-function startLiveSession() {
+function startLiveSession(useResumeHandle = false) {
   const apiKey = settingsStore.getGeminiApiKey();
   if (!apiKey) {
     debugLog("startLiveSession: missing API key");
@@ -211,18 +220,24 @@ function startLiveSession() {
     return { ok: false, error: "missing_key" };
   }
 
-  stopLiveSession();
+  stopLiveSession(!useResumeHandle);
   const s = settingsStore.data;
-  debugLog(`startLiveSession: model=${s.geminiModel} voice=${s.voiceName}`);
+  const memSummary = memoryStore ? memoryStore.formatForPrompt() : "";
+  debugLog(`startLiveSession: model=${s.geminiModel} voice=${s.voiceName} resume=${useResumeHandle}`);
   const client = new GeminiLiveClient({
     apiKey,
     model: s.geminiModel || "gemini-live-1",
     voiceName: s.voiceName || "Puck",
-    systemInstruction: buildSystemInstruction(s),
+    systemInstruction: buildSystemInstruction(s, memSummary),
     functionDeclarations: FUNCTION_DECLARATIONS,
     onToolCall: toolDispatcher(),
+    captureAfterTool: () => captureScreenJpegBase64(960, 540, 55),
+    resumeHandle: useResumeHandle ? lastResumeHandle : null,
   });
 
+  client.on("resumeHandle", (h) => {
+    lastResumeHandle = h;
+  });
   client.on("state", (state) => emitToHud({ type: "state", state }));
   client.on("ready", () => {
     debugLog("Live session READY");
@@ -230,8 +245,14 @@ function startLiveSession() {
     emitToHud({ type: "session", active: true });
     emitToHud({ type: "notice", text: `Live connected (${s.geminiModel}) — bolna shuru karein sir!` });
   });
-  client.on("inputTranscript", (text) => emitToHud({ type: "inputTranscript", text }));
-  client.on("outputTranscript", (text) => emitToHud({ type: "outputTranscript", text }));
+  client.on("inputTranscript", (text) => {
+    memoryStore?.recordHistory("user", text);
+    emitToHud({ type: "inputTranscript", text });
+  });
+  client.on("outputTranscript", (text) => {
+    memoryStore?.recordHistory("assistant", text);
+    emitToHud({ type: "outputTranscript", text });
+  });
   client.on("audio", (chunk) => emitToHud({ type: "audio", data: chunk.data, mimeType: chunk.mimeType }));
   client.on("interrupted", () => emitToHud({ type: "interrupted" }));
   client.on("turnComplete", () => emitToHud({ type: "turnComplete" }));
@@ -244,15 +265,15 @@ function startLiveSession() {
     emitToHud({ type: "toolDone", ...info });
   });
   client.on("goAway", () => {
-    debugLog("Live goAway received — reconnecting");
-    emitToHud({ type: "notice", text: "Session expiring — auto-reconnecting Gemini Live…" });
+    debugLog("Live goAway received — resuming session with handle");
+    emitToHud({ type: "notice", text: "Session refreshing — resuming smoothly…" });
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(() => {
       if (liveClient === client && !client.closedByUser) {
-        startLiveSession();
+        startLiveSession(true);
         emitToHud({ type: "wakeAutoStart" });
       }
-    }, 600);
+    }, 500);
   });
   client.on("error", (err) => {
     debugLog(`Live ERROR: ${err.message || String(err)}`);
@@ -430,8 +451,8 @@ function wireIpc() {
     const clean = String(text || "").trim();
     if (!clean) return { ok: false };
 
-    // 1. Instant zero-key local command (<100ms) when Live isn't active.
-    const local = parseLocalCommand(clean);
+    // 1. Instant zero-key local command & saved routine execution (<100ms).
+    const local = parseLocalCommand(clean, memoryStore);
     if (local && !liveClient) {
       const exec = toolDispatcher();
       emitToHud({ type: "inputTranscript", text: clean });
@@ -445,10 +466,11 @@ function wireIpc() {
       return { ok: res.ok, local: true, result: res };
     }
 
-    // 2. Active Gemini Live session.
+    // 2. Active Gemini Live session (attach fresh screen snapshot for ordered turn!).
     if (liveClient && liveClient.ready) {
       emitToHud({ type: "inputTranscript", text: clean });
-      liveClient.sendText(clean);
+      const snap = await captureScreenJpegBase64(960, 540, 55).catch(() => null);
+      liveClient.sendText(clean, snap);
       return { ok: true, live: true };
     }
 
@@ -462,7 +484,7 @@ function wireIpc() {
           provider: settingsStore.data.fallbackProvider,
           apiKey: fbKey,
           model: settingsStore.data.fallbackModel,
-          systemInstruction: buildSystemInstruction(settingsStore.data),
+          systemInstruction: buildSystemInstruction(settingsStore.data, memoryStore?.formatForPrompt() || ""),
           userText: clean,
           geminiDeclarations: FUNCTION_DECLARATIONS,
           onToolCall: toolDispatcher(),
@@ -565,9 +587,29 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
-    settingsStore = new SettingsStore(app.getPath("userData"), safeStorage);
+    const userData = app.getPath("userData");
+    settingsStore = new SettingsStore(userData, safeStorage);
+    memoryStore = new MemoryStore(userData);
+    scheduler = new ReminderScheduler((evt) => {
+      if (evt.type === "research") {
+        const body = evt.result?.ok ? evt.result.summary : evt.result?.error || "Research done.";
+        emitToHud({ type: "outputTranscript", text: `Research (${evt.topic}): ${body}` });
+        if (Notification.isSupported()) {
+          new Notification({ title: `SkyDesk Research: ${evt.topic}`, body: body.slice(0, 180) }).show();
+        }
+      } else {
+        emitToHud({ type: "notice", text: `Reminder: ${evt.message}` });
+        if (Notification.isSupported()) {
+          new Notification({ title: "SkyDesk Reminder", body: evt.message }).show();
+        }
+      }
+      hudWindow?.show();
+    });
 
     const ses = require("electron").session.defaultSession;
+    ses.setPermissionCheckHandler((_wc, permission) => {
+      return permission === "media" || permission === "display-capture";
+    });
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(permission === "media" || permission === "display-capture");
     });
@@ -582,6 +624,7 @@ if (!gotLock) {
   app.on("before-quit", () => {
     isQuitting = true;
     stopLiveSession();
+    scheduler?.cancelAll();
     wakeWatcher?.stop();
     if (overlayHideTimer) clearTimeout(overlayHideTimer);
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();

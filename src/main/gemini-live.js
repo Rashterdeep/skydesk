@@ -11,6 +11,8 @@ function buildSetupMessage({
   voiceName = "Puck",
   systemInstruction = "",
   functionDeclarations = [],
+  resumeHandle = null,
+  silenceDurationMs = 450,
 }) {
   const normalizedModel = model.startsWith("models/") ? model : `models/${model}`;
   const setup = {
@@ -25,6 +27,14 @@ function buildSetupMessage({
     },
     inputAudioTranscription: {},
     outputAudioTranscription: {},
+    // Fast turn-taking & long-session stability (modeled on Jiwa's Gemini Live wire setup).
+    realtimeInputConfig: {
+      automaticActivityDetection: {
+        silenceDurationMs: Math.max(250, Math.min(2000, Number(silenceDurationMs) || 450)),
+      },
+    },
+    contextWindowCompression: { slidingWindow: {} },
+    sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
   };
 
   if (systemInstruction) {
@@ -44,6 +54,9 @@ class GeminiLiveClient extends EventEmitter {
     systemInstruction = "",
     functionDeclarations = [],
     onToolCall = null,
+    captureAfterTool = null,
+    resumeHandle = null,
+    silenceDurationMs = 450,
     wsFactory = null,
     endpoint = DEFAULT_WS_ENDPOINT,
   }) {
@@ -54,11 +67,15 @@ class GeminiLiveClient extends EventEmitter {
     this.systemInstruction = systemInstruction;
     this.functionDeclarations = functionDeclarations;
     this.onToolCall = onToolCall;
+    this.captureAfterTool = captureAfterTool;
+    this.resumeHandle = resumeHandle;
+    this.silenceDurationMs = silenceDurationMs;
     this.endpoint = endpoint;
     this.wsFactory = wsFactory || ((url) => new WebSocket(url));
     this.ws = null;
     this.ready = false;
     this.closedByUser = false;
+    this.cancelledIds = new Set();
   }
 
   connect() {
@@ -67,6 +84,7 @@ class GeminiLiveClient extends EventEmitter {
     }
     this.closedByUser = false;
     this.ready = false;
+    this.cancelledIds.clear();
     const url = `${this.endpoint}?key=${encodeURIComponent(this.apiKey)}`;
     const ws = this.wsFactory(url);
     this.ws = ws;
@@ -79,6 +97,8 @@ class GeminiLiveClient extends EventEmitter {
         voiceName: this.voiceName,
         systemInstruction: this.systemInstruction,
         functionDeclarations: this.functionDeclarations,
+        resumeHandle: this.resumeHandle,
+        silenceDurationMs: this.silenceDurationMs,
       });
       this._sendJson(setup);
     });
@@ -97,7 +117,7 @@ class GeminiLiveClient extends EventEmitter {
       const reason = Buffer.isBuffer(reasonBuf) ? reasonBuf.toString("utf8") : String(reasonBuf || "");
       this.ready = false;
       this.ws = null;
-      this.emit("close", { code, reason, closedByUser: this.closedByUser });
+      this.emit("close", { code, reason, closedByUser: this.closedByUser, resumeHandle: this.resumeHandle });
       this.emit("state", "idle");
     });
   }
@@ -146,9 +166,26 @@ class GeminiLiveClient extends EventEmitter {
     });
   }
 
-  sendText(text) {
+  sendText(text, screenJpegBase64 = null) {
     const clean = String(text || "").trim();
     if (!this.ready || !clean) return false;
+    // When a screen snapshot is available, send an ordered clientContent turn so image + prompt stay aligned.
+    if (screenJpegBase64) {
+      return this._sendJson({
+        clientContent: {
+          turns: [
+            {
+              role: "user",
+              parts: [
+                { inlineData: { mimeType: "image/jpeg", data: screenJpegBase64 } },
+                { text: clean },
+              ],
+            },
+          ],
+          turnComplete: true,
+        },
+      });
+    }
     return this._sendJson({
       realtimeInput: { text: clean },
     });
@@ -176,9 +213,18 @@ class GeminiLiveClient extends EventEmitter {
       return;
     }
 
+    if (msg.sessionResumptionUpdate && msg.sessionResumptionUpdate.newHandle) {
+      this.resumeHandle = msg.sessionResumptionUpdate.newHandle;
+      this.emit("resumeHandle", this.resumeHandle);
+    }
+
     if (msg.goAway) {
-      this.emit("goAway", msg.goAway);
+      this.emit("goAway", { goAway: msg.goAway, resumeHandle: this.resumeHandle });
       return;
+    }
+
+    if (msg.toolCallCancellation && Array.isArray(msg.toolCallCancellation.ids)) {
+      for (const id of msg.toolCallCancellation.ids) this.cancelledIds.add(id);
     }
 
     if (msg.serverContent) {
@@ -210,7 +256,7 @@ class GeminiLiveClient extends EventEmitter {
         }
       }
 
-      if (sc.turnComplete) {
+      if (sc.turnComplete && sc.interactionStatus !== "IN_PROGRESS") {
         this.emit("turnComplete");
         this.emit("state", "listening");
       }
@@ -220,6 +266,10 @@ class GeminiLiveClient extends EventEmitter {
       this.emit("state", "thinking");
       const responses = [];
       for (const fc of msg.toolCall.functionCalls) {
+        if (this.cancelledIds.has(fc.id)) {
+          this.cancelledIds.delete(fc.id);
+          continue;
+        }
         this.emit("toolStart", { id: fc.id, name: fc.name, args: fc.args || {} });
         let result;
         try {
@@ -238,7 +288,23 @@ class GeminiLiveClient extends EventEmitter {
           response: { result },
         });
       }
-      this.sendToolResponse(responses);
+
+      if (responses.length > 0) {
+        // Attach a fresh screenshot to the last tool response so Gemini sees the actual UI result!
+        if (this.captureAfterTool) {
+          try {
+            const freshJpeg = await this.captureAfterTool();
+            if (freshJpeg) {
+              responses[responses.length - 1].parts = [
+                { inlineData: { mimeType: "image/jpeg", data: freshJpeg } },
+              ];
+            }
+          } catch {
+            // Ignore screen capture errors during tool response.
+          }
+        }
+        this.sendToolResponse(responses);
+      }
     }
   }
 }

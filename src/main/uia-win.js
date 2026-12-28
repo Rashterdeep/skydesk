@@ -155,6 +155,33 @@ $out | ConvertTo-Json -Compress
   }
 }
 
+let lastPointerState = {
+  matches: [],
+  target: null,
+  windowTitle: "",
+  expiresAt: 0,
+};
+
+function rememberPointer({ matches = [], target = null, windowTitle = "", ttlMs = 20000 }) {
+  lastPointerState = {
+    matches: Array.isArray(matches) ? matches : [],
+    target: target || null,
+    windowTitle: windowTitle || "",
+    expiresAt: Date.now() + ttlMs,
+  };
+}
+
+function getLastPointerState() {
+  if (!lastPointerState.expiresAt || Date.now() > lastPointerState.expiresAt) {
+    return null;
+  }
+  return lastPointerState;
+}
+
+function clearPointerState() {
+  lastPointerState = { matches: [], target: null, windowTitle: "", expiresAt: 0 };
+}
+
 /**
  * Click or hover a visible UI element directly by its accessible name.
  */
@@ -172,27 +199,42 @@ async function clickElementByName({
     return { ok: false, error: `No visible button/control matching "${name}" found on the active window.` };
   }
 
-  // If multiple matches and no disambiguator was given for a hover/click, show numbered overlay!
+  // If multiple matches and no disambiguator was given for a hover, show numbered overlay & remember!
   if (found.elements.length > 1 && !selector && action === "hover") {
+    rememberPointer({ matches: found.elements, target: null, windowTitle });
     if (onMatches) onMatches(found.elements);
     return {
       ok: true,
       ambiguous: true,
       count: found.elements.length,
       elements: found.elements,
-      message: `Found ${found.elements.length} matches for "${name}" — numbered on screen! Ask user which one (e.g. left wala, right wala, 1, 2).`,
+      message: `Found ${found.elements.length} matches for "${name}" — numbered on screen! Say "left wala", "right wala", or the number.`,
     };
   }
 
   const picked = pickElement(found.elements, selector);
   if (!picked) return { ok: false, error: "Could not select target element." };
-  const target = picked.element;
+  return actOnElement(picked.element, {
+    action,
+    matches: found.elements,
+    matchIndex: picked.index + 1,
+    windowTitle,
+    onMatches,
+    onCursor,
+  });
+}
+
+async function actOnElement(
+  target,
+  { action = "click", matches = null, matchIndex = 1, windowTitle = "", onMatches = null, onCursor = null } = {}
+) {
+  rememberPointer({ matches: matches || [target], target, windowTitle });
   if (onMatches) onMatches([target]);
   if (onCursor) {
     onCursor({
       x: target.cx,
       y: target.cy,
-      label: `${action === "hover" ? "Pointing" : "Clicking"} · ${String(target.name).slice(0, 18)}`,
+      label: `${action === "hover" ? "Pointing" : "Clicking"} · ${String(target.name || "").slice(0, 18)}`,
       click: action === "click",
     });
   }
@@ -228,8 +270,48 @@ ${clickPart}
 `;
   const res = await runPs(ps);
   return res.ok
-    ? { ok: true, action, target, matchIndex: picked.index + 1, totalMatches: found.elements.length }
+    ? { ok: true, action, target, matchIndex, totalMatches: matches ? matches.length : 1 }
     : { ok: false, error: res.stderr };
 }
 
-module.exports = { pickElement, findUiElements, clickElementByName };
+/**
+ * Follow-up pointer command: "right wala" / "left wala" / "2" / "ab ispe click kar do".
+ */
+async function followUpPointer({ selector = "", action = "hover", onMatches = null, onCursor = null } = {}) {
+  const state = getLastPointerState();
+  if (!state) {
+    return { ok: false, error: "Koi active button yaad nahi hai sir — pehle button ka naam bolein." };
+  }
+  if (action === "click" && !selector && state.target) {
+    return actOnElement(state.target, {
+      action: "click",
+      matches: state.matches,
+      windowTitle: state.windowTitle,
+      onMatches,
+      onCursor,
+    });
+  }
+  if (!state.matches.length) {
+    return { ok: false, error: "No remembered matches — please name the button again." };
+  }
+  const picked = pickElement(state.matches, selector);
+  if (!picked) return { ok: false, error: "Could not pick match." };
+  return actOnElement(picked.element, {
+    action,
+    matches: state.matches,
+    matchIndex: picked.index + 1,
+    windowTitle: state.windowTitle,
+    onMatches,
+    onCursor,
+  });
+}
+
+module.exports = {
+  pickElement,
+  findUiElements,
+  clickElementByName,
+  followUpPointer,
+  rememberPointer,
+  getLastPointerState,
+  clearPointerState,
+};

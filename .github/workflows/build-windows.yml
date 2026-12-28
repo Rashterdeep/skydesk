@@ -60,9 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v1.2.1"
+          $tag = "v1.3.0"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Voice Mic + Windows Control Fix)" --notes "Critical Windows fixes: AudioWorklet silent destination sink + resume() + ScriptProcessor fallback for app.asar, Electron permissionCheckHandler, PowerShell -STA flag for Set-Clipboard/SendKeys/UIAutomation, System.Drawing & UIAutomationTypes assemblies, and debug.log diagnostics."
+            gh release create $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --title "SkyDesk $tag (Full Jiwa Parity + SkyDesk Extras)" --notes "SkyDesk v1.3.0 adds Jiwa's best core tech & improves it: 450ms Gemini Live VAD + sliding-window compression + sessionResumption handle persistence + fresh screen feedback inside toolResponse, follow-up pointer memory ('right wala' -> 'ab ispe click kar do'), saved voice routines, persistent preference memory, one-time reminders with Windows Notifications, background Hindi/English Wikipedia research, window close/swap/undo, voice math, Delete-key guard, PLUS WhatsApp calling, Website Builder, FFmpeg Video Editor, Haryanvi mode, glowing AI Cursor, and zero telemetry!"
           } else {
             gh release upload $tag dist\SkyDesk-Setup-x64.exe dist\SkyDesk-Portable-x64.zip --clobber
           }

@@ -2,6 +2,7 @@
 
 const { execFile } = require("node:child_process");
 const desktop = require("./desktop-win");
+const { researchTopic } = require("./scheduler");
 const uia = require("./uia-win");
 const web = require("./web-builder");
 
@@ -22,38 +23,46 @@ const FUNCTION_DECLARATIONS = [
   { name: "list_windows", description: "List currently open application windows.", parameters: { type: "OBJECT", properties: {} } },
   {
     name: "arrange_windows",
-    description: "Arrange windows side by side, snap left/right, maximize, minimize, or restore. Set keepFocus=true to act in the background without stealing focus.",
+    description: "Arrange windows side by side, snap left/right, maximize, minimize, or restore. Set keepFocus=true in background.",
     parameters: {
       type: "OBJECT",
       properties: {
         mode: { type: "STRING", enum: ["side_by_side", "left", "right", "maximize", "minimize", "restore"] },
-        appA: { type: "STRING", description: "First window name (optional, defaults to active window)." },
-        appB: { type: "STRING", description: "Second window name for side_by_side." },
-        keepFocus: { type: "BOOLEAN", description: "Keep current active window focused." },
+        appA: { type: "STRING" },
+        appB: { type: "STRING" },
+        keepFocus: { type: "BOOLEAN" },
       },
       required: ["mode"],
     },
   },
   {
+    name: "close_window",
+    description: "Close an application window by name (or 'active' for the foreground window).",
+    parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" } } },
+  },
+  {
+    name: "swap_windows",
+    description: "Swap the left and right positions of two windows.",
+    parameters: { type: "OBJECT", properties: { appA: { type: "STRING" }, appB: { type: "STRING" } } },
+  },
+  { name: "undo_layout", description: "Restore the previous window layout.", parameters: { type: "OBJECT", properties: {} } },
+  {
     name: "find_ui_elements",
-    description: "Find visible buttons, links, tabs, or inputs on screen by accessible name (DPI-safe Windows UI Automation) and highlight them.",
+    description: "Find visible buttons, links, tabs, or inputs by accessible name (DPI-safe UI Automation) and highlight them.",
     parameters: {
       type: "OBJECT",
-      properties: {
-        query: { type: "STRING", description: "Button/link text to search for." },
-        windowTitle: { type: "STRING", description: "Optional window name." },
-      },
+      properties: { query: { type: "STRING" }, windowTitle: { type: "STRING" } },
       required: ["query"],
     },
   },
   {
     name: "click_element_by_name",
-    description: "Hover or click a visible button/link/tab by its exact accessible name. Supports selector ('left wala', 'right wala', '1', '2', 'top', 'bottom').",
+    description: "Hover or click a visible UI element by name. Supports selector ('left wala', 'right wala', '1', '2').",
     parameters: {
       type: "OBJECT",
       properties: {
         name: { type: "STRING" },
-        selector: { type: "STRING", description: "Optional disambiguator when multiple matches exist." },
+        selector: { type: "STRING" },
         action: { type: "STRING", enum: ["click", "hover"] },
         windowTitle: { type: "STRING" },
       },
@@ -61,8 +70,17 @@ const FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: "follow_up_pointer",
+    description: "Follow up on the last hovered/matched UI element ('right wala', 'left wala', '2', 'ab ispe click kar do').",
+    parameters: {
+      type: "OBJECT",
+      properties: { selector: { type: "STRING" }, action: { type: "STRING", enum: ["click", "hover"] } },
+      required: ["action"],
+    },
+  },
+  {
     name: "move_mouse",
-    description: "Move the mouse cursor to screen coordinates (x, y).",
+    description: "Smoothly glide the cursor to screen coordinates (x, y).",
     parameters: { type: "OBJECT", properties: { x: { type: "NUMBER" }, y: { type: "NUMBER" } }, required: ["x", "y"] },
   },
   {
@@ -83,10 +101,7 @@ const FUNCTION_DECLARATIONS = [
     description: "Scroll the active window up or down.",
     parameters: {
       type: "OBJECT",
-      properties: {
-        direction: { type: "STRING", enum: ["up", "down"] },
-        amount: { type: "NUMBER" },
-      },
+      properties: { direction: { type: "STRING", enum: ["up", "down"] }, amount: { type: "NUMBER" } },
       required: ["direction"],
     },
   },
@@ -97,7 +112,7 @@ const FUNCTION_DECLARATIONS = [
   },
   {
     name: "press_hotkey",
-    description: "Press a keyboard shortcut such as 'ctrl+t', 'ctrl+l', 'alt+tab', 'enter', 'esc'.",
+    description: "Press a keyboard shortcut such as 'ctrl+t', 'ctrl+w', 'ctrl+r', 'alt+left', 'enter', 'esc'.",
     parameters: { type: "OBJECT", properties: { keys: { type: "STRING" } }, required: ["keys"] },
   },
   { name: "take_screenshot", description: "Capture and save a screenshot PNG to Pictures/SkyDesk.", parameters: { type: "OBJECT", properties: {} } },
@@ -138,6 +153,50 @@ const FUNCTION_DECLARATIONS = [
     name: "delete_path",
     description: "Delete a file or folder (asks user approval if enabled).",
     parameters: { type: "OBJECT", properties: { path: { type: "STRING" } }, required: ["path"] },
+  },
+  {
+    name: "remember_preference",
+    description: "Save a personal preference in local memory (e.g. browser=Edge, project=SkyDesk).",
+    parameters: { type: "OBJECT", properties: { key: { type: "STRING" }, value: { type: "STRING" } }, required: ["key", "value"] },
+  },
+  {
+    name: "recall_preference",
+    description: "Recall a saved user preference from local memory.",
+    parameters: { type: "OBJECT", properties: { key: { type: "STRING" } }, required: ["key"] },
+  },
+  {
+    name: "forget_preference",
+    description: "Forget a saved user preference.",
+    parameters: { type: "OBJECT", properties: { key: { type: "STRING" } }, required: ["key"] },
+  },
+  {
+    name: "search_memory",
+    description: "Search recent local conversation history.",
+    parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] },
+  },
+  {
+    name: "save_routine",
+    description: "Save a reusable voice routine name mapped to a command.",
+    parameters: { type: "OBJECT", properties: { name: { type: "STRING" }, command: { type: "STRING" } }, required: ["name", "command"] },
+  },
+  { name: "list_routines", description: "List all saved voice routines.", parameters: { type: "OBJECT", properties: {} } },
+  {
+    name: "schedule_reminder",
+    description: "Schedule a one-time reminder (or delayed research) in minutes.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        minutes: { type: "NUMBER" },
+        message: { type: "STRING" },
+        topic: { type: "STRING" },
+      },
+      required: ["minutes"],
+    },
+  },
+  {
+    name: "research_topic",
+    description: "Fetch a concise Wikipedia summary (auto-selects Hindi Wikipedia for Devanagari queries).",
+    parameters: { type: "OBJECT", properties: { topic: { type: "STRING" } }, required: ["topic"] },
   },
   {
     name: "whatsapp_save_contact",
@@ -207,7 +266,15 @@ const FUNCTION_DECLARATIONS = [
   },
 ];
 
-function createToolDispatcher({ settingsStore, requestApproval, captureScreenshot, onShowOverlay, onCursor }) {
+function createToolDispatcher({
+  settingsStore,
+  memoryStore = null,
+  scheduler = null,
+  requestApproval,
+  captureScreenshot,
+  onShowOverlay,
+  onCursor,
+}) {
   return async function executeTool(name, args = {}) {
     const settings = settingsStore.data;
     const cursorCb = settings.aiCursorEnabled !== false ? onCursor || null : null;
@@ -220,6 +287,8 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
     }
 
     switch (name) {
+      case "instant_answer":
+        return { ok: true, answer: args.answer };
       case "open_this_pc":
         return desktop.openThisPc();
       case "launch_app":
@@ -232,8 +301,18 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
       }
       case "list_windows":
         return desktop.listWindows();
-      case "arrange_windows":
+      case "arrange_windows": {
+        if (args.mode === "side_by_side" && args.appA && args.appB) {
+          desktop.setLastLayout({ mode: "side_by_side", appA: args.appA, appB: args.appB });
+        }
         return desktop.arrangeWindows(args);
+      }
+      case "close_window":
+        return desktop.closeWindow(args.app_name || "active");
+      case "swap_windows":
+        return desktop.swapWindows(args.appA, args.appB);
+      case "undo_layout":
+        return desktop.undoLayout();
       case "find_ui_elements": {
         const res = await uia.findUiElements({ query: args.query, windowTitle: args.windowTitle });
         if (res.ok && res.elements.length > 0 && onShowOverlay) onShowOverlay(res.elements);
@@ -245,6 +324,13 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
           selector: args.selector,
           action: args.action || "click",
           windowTitle: args.windowTitle,
+          onMatches: onShowOverlay || null,
+          onCursor: cursorCb,
+        });
+      case "follow_up_pointer":
+        return uia.followUpPointer({
+          selector: args.selector || "",
+          action: args.action || "click",
           onMatches: onShowOverlay || null,
           onCursor: cursorCb,
         });
@@ -275,6 +361,29 @@ function createToolDispatcher({ settingsStore, requestApproval, captureScreensho
         return desktop.editFile(args.path, args.old_text, args.new_text);
       case "delete_path":
         return desktop.deletePath(args.path);
+      case "remember_preference":
+        return memoryStore ? memoryStore.setPreference(args.key, args.value) : { ok: false, error: "Memory unavailable." };
+      case "recall_preference": {
+        if (!memoryStore) return { ok: false, error: "Memory unavailable." };
+        const res = memoryStore.getPreference(args.key);
+        return res.ok ? { ...res, message: `Sir, ${res.key} = ${res.value}.` } : res;
+      }
+      case "forget_preference":
+        return memoryStore ? memoryStore.forgetPreference(args.key) : { ok: false, error: "Memory unavailable." };
+      case "search_memory":
+        return memoryStore ? { ok: true, matches: memoryStore.searchHistory(args.query) } : { ok: false, error: "Memory unavailable." };
+      case "save_routine":
+        return memoryStore ? memoryStore.saveRoutine(args.name, args.command) : { ok: false, error: "Memory unavailable." };
+      case "list_routines":
+        return memoryStore ? { ok: true, routines: memoryStore.listRoutines() } : { ok: false, error: "Memory unavailable." };
+      case "schedule_reminder":
+        return scheduler
+          ? scheduler.schedule({ minutes: args.minutes, message: args.message || "", topic: args.topic || "" })
+          : { ok: false, error: "Scheduler unavailable." };
+      case "research_topic": {
+        const r = await researchTopic(args.topic);
+        return r.ok ? { ...r, message: `${r.topic}: ${r.summary}` } : r;
+      }
       case "whatsapp_save_contact": {
         const saved = settingsStore.saveWhatsappContact(args.name, args.phone);
         return { ok: true, saved };
